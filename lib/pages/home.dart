@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../player.dart';
+import 'filters.dart';
 
 const mint = Color(0xff86ffcd);
 
@@ -19,6 +20,10 @@ class _HomeState extends State<MyHomePage> {
   late final player = Playback(widget.audio ?? AudioPlayer());
   late final AppLifecycleListener lifecycle;
   List<Track> songs = [];
+  List<Track> all = [];
+  Filters filters = const Filters();
+  bool initialized = false;
+  bool dirty = false;
   String? problem;
   bool busy = false;
   bool returning = false;
@@ -26,9 +31,16 @@ class _HomeState extends State<MyHomePage> {
   @override
   void initState() {
     super.initState();
+    MusicLibrary.channel.setMethodCallHandler((call) async {
+      if (call.method != 'changed' || problem != null) return;
+      dirty = true;
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        await load();
+      }
+    });
     lifecycle = AppLifecycleListener(
       onResume: () {
-        if (returning) {
+        if (returning || dirty) {
           returning = false;
           load();
         }
@@ -39,28 +51,77 @@ class _HomeState extends State<MyHomePage> {
 
   Future<void> load({bool request = false}) async {
     if (busy) return;
+    dirty = false;
     setState(() => busy = true);
     try {
-      songs = await library.load(request: request);
+      if (!initialized) {
+        filters = await library.preferences();
+        initialized = true;
+      }
+      if (!mounted) return;
+      final rows = await library.load(request: request);
+      if (!mounted) return;
+      all = rows;
+      applyFilters();
       problem = null;
     } on PlatformException catch (e) {
       problem = e.code;
     } on MissingPluginException {
       problem = 'platform';
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+        if (dirty &&
+            problem == null &&
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.resumed) {
+          load();
+        }
+      }
+    }
+  }
+
+  void applyFilters() {
+    songs = all.where(filters.allows).toList(growable: false);
+    player.updateQueue(songs);
+  }
+
+  Future<void> editFilters() async {
+    final value = await showModalBottomSheet<Filters>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => FilterSheet(filters),
+    );
+    if (value == null || !mounted) return;
+    try {
+      await library.save(value);
+      if (!mounted) return;
+      setState(() {
+        filters = value;
+        applyFilters();
+      });
+    } on PlatformException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save filters. Try again.')),
+        );
+      }
     }
   }
 
   @override
   void dispose() {
+    MusicLibrary.channel.setMethodCallHandler(null);
     lifecycle.dispose();
     player.dispose();
     super.dispose();
   }
 
   Widget libraryView() {
-    if (busy) return const Center(child: CircularProgressIndicator());
+    if (busy && songs.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
     if (problem != null || songs.isEmpty) {
       final access = problem == 'permission' || problem == 'denied';
       final message = switch (problem) {
@@ -68,6 +129,7 @@ class _HomeState extends State<MyHomePage> {
         'denied' =>
           'Audio access is off. Try again or enable it in app settings.',
         'platform' => 'Open Pixie on Android to play local music.',
+        null when all.isNotEmpty => 'No songs match your filters.',
         null => 'No songs found. Add a song to your Music folder and refresh.',
         _ => 'Could not read your music. Try scanning again.',
       };
@@ -84,7 +146,12 @@ class _HomeState extends State<MyHomePage> {
                 style: const TextStyle(height: 1.6),
               ),
               const SizedBox(height: 18),
-              if (problem != 'platform')
+              if (problem == null && all.isNotEmpty)
+                FilledButton(
+                  onPressed: editFilters,
+                  child: const Text('Edit filters'),
+                )
+              else if (problem != 'platform')
                 FilledButton(
                   onPressed: () => load(request: access),
                   child: Text(access ? 'Allow access' : 'Refresh'),
@@ -124,7 +191,7 @@ class _HomeState extends State<MyHomePage> {
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontFamily: 'sans-serif'),
           ),
-          onTap: player.loading ? null : () => player.select(song),
+          onTap: player.loading ? null : () => player.select(index),
         );
       },
     );
@@ -137,7 +204,13 @@ class _HomeState extends State<MyHomePage> {
       leading: const Icon(Icons.audiotrack, color: mint),
       title: const Text('Pixie'),
       actions: [
-        if (songs.isNotEmpty && problem == null)
+        if (initialized && problem == null)
+          IconButton(
+            tooltip: 'Library filters',
+            onPressed: editFilters,
+            icon: const Icon(Icons.tune),
+          ),
+        if (all.isNotEmpty && problem == null)
           IconButton(
             tooltip: 'Refresh library',
             onPressed: busy ? null : load,
@@ -150,6 +223,20 @@ class _HomeState extends State<MyHomePage> {
         listenable: player,
         builder: (context, _) => Column(
           children: [
+            if (problem == null && all.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '${songs.length} of ${all.length} tracks',
+                    style: const TextStyle(color: mint, fontSize: 12),
+                  ),
+                ),
+              ),
             Expanded(child: libraryView()),
             if (player.track != null)
               ConstrainedBox(
@@ -189,6 +276,13 @@ class Controls extends StatelessWidget {
                     style: const TextStyle(color: mint),
                   ),
                 ),
+                IconButton(
+                  tooltip: 'Previous',
+                  onPressed: player.hasPrevious && !player.loading
+                      ? player.previous
+                      : null,
+                  icon: const Icon(Icons.skip_previous),
+                ),
                 if (player.loading)
                   const CircularProgressIndicator()
                 else if (player.failed)
@@ -212,6 +306,13 @@ class Controls extends StatelessWidget {
                       );
                     },
                   ),
+                IconButton(
+                  tooltip: 'Next',
+                  onPressed: player.hasNext && !player.loading
+                      ? player.next
+                      : null,
+                  icon: const Icon(Icons.skip_next),
+                ),
               ],
             ),
             if (player.failed)
@@ -222,7 +323,11 @@ class Controls extends StatelessWidget {
                 initialData: audio.duration,
                 builder: (context, snapshot) {
                   final length = snapshot.data ?? Duration.zero;
-                  return Progress(player, length);
+                  return Progress(
+                    player,
+                    length,
+                    key: ValueKey(player.track!.uri),
+                  );
                 },
               ),
           ],

@@ -4,8 +4,11 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore.Audio.Media
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
@@ -15,33 +18,52 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val worker = Executors.newSingleThreadExecutor()
+    private lateinit var channel: MethodChannel
+    private val prefs by lazy { getSharedPreferences("library", MODE_PRIVATE) }
+    private val handler = Handler(Looper.getMainLooper())
+    private val refresh = Runnable { channel.invokeMethod("changed", null) }
+    private val observer = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            // Android reports both individual volume and merged external URIs.
+            val parts = uri?.pathSegments
+            if (parts != null && parts.size >= 2 && parts[1] !in listOf("audio", "file")) return
+            handler.removeCallbacks(refresh)
+            handler.postDelayed(refresh, 600)
+        }
+    }
     private var pending: MethodChannel.Result? = null
     private val permission = if (Build.VERSION.SDK_INT >= 33)
         Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pixie/music")
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "settings" -> {
-                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:$packageName")))
-                        result.success(null)
-                    }
-                    "tracks" -> when {
-                        checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ->
-                            queryMusic(result)
-                        pending != null -> result.error("busy", null, null)
-                        call.arguments != true -> result.error("permission", null, null)
-                        else -> {
-                            pending = result
-                            requestPermissions(arrayOf(permission), 42)
-                        }
-                    }
-                    else -> result.notImplemented()
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pixie/music")
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "filters" -> result.success(prefs.getString("filters", null))
+                "saveFilters" -> {
+                    prefs.edit().putString("filters", call.arguments as String).apply()
+                    result.success(null)
                 }
+                "settings" -> {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")))
+                    result.success(null)
+                }
+                "tracks" -> when {
+                    checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ->
+                        queryMusic(result)
+                    pending != null -> result.error("busy", null, null)
+                    call.arguments != true -> result.error("permission", null, null)
+                    else -> {
+                        pending = result
+                        requestPermissions(arrayOf(permission), 42)
+                    }
+                }
+                else -> result.notImplemented()
             }
+        }
+        contentResolver.registerContentObserver(Uri.parse("content://media"), true, observer)
     }
 
     override fun onRequestPermissionsResult(
@@ -61,18 +83,45 @@ class MainActivity : FlutterActivity() {
     private fun queryMusic(result: MethodChannel.Result) {
         worker.execute {
             try {
+                // The external collection merges attached shared volumes on Android 10+.
                 val uri = Media.EXTERNAL_CONTENT_URI
-                val columns = arrayOf(Media._ID, Media.TITLE, Media.ARTIST)
-                val songs = mutableListOf<Map<String, String>>()
-                val cursor = contentResolver.query(uri, columns,
-                    "${Media.IS_MUSIC} != 0", null, "${Media.TITLE} COLLATE NOCASE ASC")
+                val columns = mutableListOf(Media._ID, Media.TITLE, Media.ARTIST,
+                    Media.DURATION, Media.IS_MUSIC, Media.IS_RINGTONE, Media.IS_NOTIFICATION,
+                    Media.IS_ALARM, Media.DISPLAY_NAME)
+                if (Build.VERSION.SDK_INT >= 29) {
+                    columns.add(Media.VOLUME_NAME)
+                    columns.add(Media.RELATIVE_PATH)
+                }
+                if (Build.VERSION.SDK_INT >= 31) columns.add(Media.IS_RECORDING)
+                val songs = mutableListOf<Map<String, Any>>()
+                val cursor = contentResolver.query(uri, columns.toTypedArray(),
+                    null, null, "${Media.TITLE} COLLATE NOCASE ASC, ${Media._ID} ASC")
                     ?: error("MediaStore unavailable")
                 cursor.use {
-                    while (songs.size < 50 && it.moveToNext()) {
+                    val volume = it.getColumnIndex("volume_name")
+                    val path = it.getColumnIndex("relative_path")
+                    val recording = it.getColumnIndex("is_recording")
+                    val volumes = mutableMapOf<String, Uri>()
+                    while (it.moveToNext()) {
+                        val name = if (volume >= 0) it.getString(volume) else null
+                        val base = if (name == null) uri else volumes.getOrPut(name) {
+                            Media.getContentUri(name)
+                        }
+                        val folder = if (path >= 0) it.getString(path).orEmpty() else ""
+                        val kind = when {
+                            it.getInt(5) != 0 -> "ringtone"
+                            it.getInt(6) != 0 || it.getInt(7) != 0 -> "alert"
+                            (recording >= 0 && it.getInt(recording) != 0) ||
+                                folder.startsWith("Recordings/", true) -> "recording"
+                            it.getInt(4) != 0 -> "music"
+                            else -> "other"
+                        }
                         songs.add(mapOf(
-                            "uri" to ContentUris.withAppendedId(uri, it.getLong(0)).toString(),
-                            "title" to (it.getString(1) ?: "Untitled"),
-                            "artist" to (it.getString(2) ?: "Unknown artist")
+                            "uri" to ContentUris.withAppendedId(base, it.getLong(0)).toString(),
+                            "title" to (it.getString(1) ?: it.getString(8) ?: "Untitled"),
+                            "artist" to (it.getString(2) ?: "Unknown artist"),
+                            "duration" to it.getLong(3),
+                            "kind" to kind
                         ))
                     }
                 }
@@ -85,6 +134,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        contentResolver.unregisterContentObserver(observer)
+        handler.removeCallbacksAndMessages(null)
         worker.shutdown()
         super.onDestroy()
     }
