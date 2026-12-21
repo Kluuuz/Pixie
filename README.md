@@ -1,6 +1,6 @@
 # 🎵 8-Bit MP3 Player
 
-A simple local MP3 player built with **Flutter and Dart**, designed with an **8-bit retro-inspired aesthetic**.
+Pixie is an Android-only local MP3 player built with **Flutter and Dart**, designed with an **8-bit retro-inspired aesthetic**.
 
 The app keeps things simple: it scans the device for local MP3 files, displays them in a music library, and plays them.
 
@@ -11,7 +11,6 @@ The app keeps things simple: it scans the device for local MP3 files, displays t
 * ⏭️ Skip between tracks
 * 📂 Browse locally stored MP3 files
 * 🎮 8-bit / retro-inspired interface
-* 📱 Designed for mobile devices
 * 🔒 No accounts, streaming, or external services
 
 ## 🎨 Aesthetic
