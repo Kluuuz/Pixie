@@ -5,21 +5,26 @@ import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore.Audio.Media
 import android.provider.Settings
-import io.flutter.embedding.android.FlutterActivity
+import android.util.Size
+import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
-class MainActivity : FlutterActivity() {
+class MainActivity : AudioServiceActivity() {
     private val worker = Executors.newSingleThreadExecutor()
+    private val covers = Executors.newSingleThreadExecutor()
     private lateinit var channel: MethodChannel
     private val prefs by lazy { getSharedPreferences("library", MODE_PRIVATE) }
+    private val collection by lazy { getSharedPreferences("collection", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
     private val refresh = Runnable { channel.invokeMethod("changed", null) }
     private val observer = object : ContentObserver(handler) {
@@ -40,6 +45,13 @@ class MainActivity : FlutterActivity() {
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pixie/music")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "collection" -> result.success(collection.all)
+                "saveEntry" -> {
+                    val uri = call.argument<String>("uri")!!
+                    collection.edit().putString(uri, call.argument<String>("entry")).apply()
+                    result.success(null)
+                }
+                "artwork" -> thumbnail(call.arguments as String, result)
                 "filters" -> result.success(prefs.getString("filters", null))
                 "saveFilters" -> {
                     prefs.edit().putString("filters", call.arguments as String).apply()
@@ -64,6 +76,30 @@ class MainActivity : FlutterActivity() {
             }
         }
         contentResolver.registerContentObserver(Uri.parse("content://media"), true, observer)
+    }
+
+    private fun thumbnail(source: String, result: MethodChannel.Result) {
+        val uri = Uri.parse(source)
+        if (Build.VERSION.SDK_INT < 29 || uri.authority != "media") {
+            result.success(null)
+            return
+        }
+        covers.execute {
+            val bytes = try {
+                val bitmap = contentResolver.loadThumbnail(uri, Size(160, 160), null)
+                try {
+                    val output = ByteArrayOutputStream()
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)
+                    output.toByteArray()
+                } finally {
+                    bitmap.recycle()
+                }
+            } catch (_: Exception) {
+                // MediaStore has no thumbnail for many local tracks.
+                null
+            }
+            runOnUiThread { if (!isDestroyed) result.success(bytes) }
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -134,6 +170,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        covers.shutdownNow()
         contentResolver.unregisterContentObserver(observer)
         handler.removeCallbacksAndMessages(null)
         worker.shutdown()

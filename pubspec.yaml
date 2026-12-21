@@ -7,6 +7,8 @@ environment:
   sdk: ^3.13.1
 
 dependencies:
+  audio_service: ^0.18.19
+  audio_session: ^0.2.4
   flutter:
     sdk: flutter
   just_audio: ^0.10.6
@@ -18,6 +20,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/branding/pixie.png
   fonts:
     - family: PixelatedElegance
       fonts:
