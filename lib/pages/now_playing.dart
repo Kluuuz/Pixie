@@ -583,8 +583,8 @@ class _ProgressState extends State<Progress> {
           .clamp(0, end)
           .toDouble();
       final slider = Slider(
-        activeColor: widget.expanded ? rose : lavender,
-        inactiveColor: widget.expanded ? const Color(0xff8965bc) : null,
+        activeColor: rose,
+        inactiveColor: const Color(0xff8965bc),
         value: value,
         max: end.toDouble(),
         onChanged: end == 0 ? null : (v) => setState(() => dragging = v),
@@ -621,12 +621,26 @@ class _ProgressState extends State<Progress> {
           ],
         );
       }
-      return Row(
-        children: [
-          Text(stamp(value.round())),
-          Expanded(child: slider),
-          Text(stamp(end)),
-        ],
+      return DefaultTextStyle.merge(
+        style: const TextStyle(fontSize: 11, color: lavender),
+        child: Row(
+          children: [
+            Text(stamp(value.round())),
+            Expanded(
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 4,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 5,
+                  ),
+                ),
+                child: SizedBox(height: 36, child: slider),
+              ),
+            ),
+            Text(stamp(end)),
+          ],
+        ),
       );
     },
   );

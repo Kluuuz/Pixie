@@ -60,8 +60,11 @@ class MusicLibrary {
   Future<void> save(Filters value) =>
       channel.invokeMethod<void>('saveFilters', value.encode());
 
-  Future<List<Track>> load({bool request = false}) async {
-    final rows = await channel.invokeListMethod<dynamic>('tracks', request);
+  Future<List<Track>> load({bool request = false, bool rescan = false}) async {
+    final rows = await channel.invokeListMethod<dynamic>(
+      rescan ? 'rescan' : 'tracks',
+      request,
+    );
     final unique = <String, Track>{};
     for (final row in rows ?? []) {
       final uri = row['uri'] as String;
@@ -149,12 +152,20 @@ class Playback extends ChangeNotifier {
     _index = 0;
   }
 
-  final _pending = <Track>[];
+  // Each queued occurrence needs its own identity, including repeated songs.
+  final _pending = <({Object id, Track song})>[];
   bool _fixedOrder = false;
   int get pendingCount => _pending.length;
-  Track pendingAt(int index) => _pending[index];
+  Track pendingAt(int index) => _pending[index].song;
+  Object pendingId(int index) => _pending[index].id;
+  void movePending(int from, int to) {
+    if (from == to || from >= pendingCount || to >= pendingCount) return;
+    _pending.insert(to, _pending.removeAt(from));
+    notifyListeners();
+  }
+
   void enqueue(Track song) {
-    _pending.add(song);
+    _pending.add((id: Object(), song: song));
     notifyListeners();
   }
 
@@ -170,7 +181,7 @@ class Playback extends ChangeNotifier {
 
   Future<void> playPending(int index) async {
     if (loading || _closed) return;
-    final song = _pending.removeAt(index);
+    final song = _pending.removeAt(index).song;
     if (_normalOrder case final original?) {
       if (!original.any((item) => item.uri == song.uri)) {
         _normalOrder = [...original, song];
@@ -211,9 +222,10 @@ class Playback extends ChangeNotifier {
   void updateQueue(List<Track> visible, {Map<String, Track>? library}) {
     final current = track;
     final lookup = library ?? {for (final song in visible) song.uri: song};
-    _pending.removeWhere((song) => !lookup.containsKey(song.uri));
+    _pending.removeWhere((entry) => !lookup.containsKey(entry.song.uri));
     for (var i = 0; i < _pending.length; i++) {
-      _pending[i] = lookup[_pending[i].uri]!;
+      final item = _pending[i];
+      _pending[i] = (id: item.id, song: lookup[item.song.uri]!);
     }
     if (current != null && (_fixedOrder || shuffled)) {
       if (_normalOrder case final original?) {

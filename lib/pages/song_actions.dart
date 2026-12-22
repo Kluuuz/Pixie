@@ -62,7 +62,8 @@ class SongMenu extends StatelessWidget {
 }
 
 class PlaylistPicker extends StatefulWidget {
-  const PlaylistPicker(this.lists, {this.song, super.key});
+  const PlaylistPicker(this.lists, {this.song, this.rename, super.key});
+  final String? rename;
   final Playlists lists;
   final Track? song;
   @override
@@ -70,12 +71,21 @@ class PlaylistPicker extends StatefulWidget {
 }
 
 class _PlaylistPickerState extends State<PlaylistPicker> {
-  String name = '';
+  late String name = widget.rename ?? '';
+  late final input = TextEditingController(text: name);
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
   String? error;
 
   void create() {
     if (name.isEmpty ||
-        widget.lists.names.any((n) => n.toLowerCase() == name.toLowerCase())) {
+        widget.lists.names.any(
+          (n) => n != widget.rename && n.toLowerCase() == name.toLowerCase(),
+        )) {
       setState(
         () => error = name.isEmpty ? 'Enter a name' : 'Playlist already exists',
       );
@@ -87,7 +97,13 @@ class _PlaylistPickerState extends State<PlaylistPicker> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     backgroundColor: plum,
-    title: Text(widget.song == null ? 'Create playlist' : 'Add to Playlist'),
+    title: Text(
+      widget.rename != null
+          ? 'Rename playlist'
+          : widget.song == null
+          ? 'Create playlist'
+          : 'Add to Playlist',
+    ),
     scrollable: true,
     content: SizedBox(
       width: 360,
@@ -95,10 +111,13 @@ class _PlaylistPickerState extends State<PlaylistPicker> {
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
+            controller: input,
             autofocus: widget.song == null,
             maxLength: 48,
             decoration: InputDecoration(
-              labelText: 'New playlist name',
+              labelText: widget.rename == null
+                  ? 'New playlist name'
+                  : 'Playlist name',
               errorText: error,
             ),
             onChanged: (value) {
@@ -128,7 +147,13 @@ class _PlaylistPickerState extends State<PlaylistPicker> {
       ),
       FilledButton(
         onPressed: create,
-        child: Text(widget.song == null ? 'Create' : 'Create & add'),
+        child: Text(
+          widget.rename != null
+              ? 'Save'
+              : widget.song == null
+              ? 'Create'
+              : 'Create & add',
+        ),
       ),
     ],
   );
@@ -253,6 +278,56 @@ class SongInfo extends StatelessWidget {
   );
 }
 
+enum PlaylistAction { rename, delete }
+
+class PlaylistOptions extends StatelessWidget {
+  const PlaylistOptions(this.name, this.onAction, {super.key});
+  final String name;
+  final ValueChanged<PlaylistAction> onAction;
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<PlaylistAction>(
+    tooltip: 'Playlist options for $name',
+    icon: Image.asset(
+      'assets/icons/song_more.png',
+      width: 24,
+      height: 24,
+      filterQuality: FilterQuality.none,
+    ),
+    onSelected: onAction,
+    itemBuilder: (_) => const [
+      PopupMenuItem(
+        value: PlaylistAction.rename,
+        child: Text('Rename playlist'),
+      ),
+      PopupMenuItem(
+        value: PlaylistAction.delete,
+        child: Text('Delete playlist', style: TextStyle(color: rose)),
+      ),
+    ],
+  );
+}
+
+class SongDragHandle extends StatelessWidget {
+  const SongDragHandle(this.index, {super.key});
+  final int index;
+  @override
+  Widget build(BuildContext context) => ReorderableDragStartListener(
+    index: index,
+    child: Semantics(
+      label: 'Drag to reorder',
+      child: const SizedBox(
+        width: 44,
+        height: 52,
+        child: ColoredBox(
+          color: Colors.transparent,
+          child: Center(child: PixelIcon('grip', size: 20)),
+        ),
+      ),
+    ),
+  );
+}
+
 class UpNext extends StatelessWidget {
   const UpNext(this.player, this.history, {super.key});
   final Playback player;
@@ -266,7 +341,17 @@ class UpNext extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            title: const Text('Up next'),
+            leading: const PixelIcon('queue', size: 26, color: rose),
+            title: const Text(
+              'Up next',
+              style: TextStyle(color: Colors.white, fontSize: 19),
+            ),
+            subtitle: player.pendingCount > 1
+                ? const Text(
+                    'Drag to reorder',
+                    style: TextStyle(color: lavender, fontSize: 12),
+                  )
+                : null,
             trailing: player.pendingCount == 0
                 ? null
                 : TextButton(
@@ -284,12 +369,19 @@ class UpNext extends StatelessWidget {
             )
           else
             Flexible(
-              child: ListView.builder(
+              child: ReorderableListView.builder(
+                buildDefaultDragHandles: false,
+                onReorderItem: player.movePending,
+                padding: EdgeInsets.zero,
                 shrinkWrap: true,
                 itemCount: player.pendingCount,
                 itemBuilder: (context, i) {
                   final song = player.pendingAt(i);
                   return ListTile(
+                    key: ObjectKey(player.pendingId(i)),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                    horizontalTitleGap: 6,
+                    leading: player.pendingCount > 1 ? SongDragHandle(i) : null,
                     title: TrackLabel(history, song, size: 42),
                     onTap: player.loading
                         ? null
@@ -300,7 +392,7 @@ class UpNext extends StatelessWidget {
                     trailing: IconButton(
                       tooltip: 'Remove from queue',
                       onPressed: () => player.removePending(i),
-                      icon: const Icon(Icons.close),
+                      icon: const Icon(Icons.close, color: lavender),
                     ),
                   );
                 },

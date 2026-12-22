@@ -6,10 +6,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Bitmap
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.storage.StorageManager
 import android.provider.MediaStore.Audio.Media
 import android.provider.Settings
 import android.util.Size
@@ -17,6 +20,7 @@ import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceActivity() {
@@ -27,14 +31,22 @@ class MainActivity : AudioServiceActivity() {
     private val prefs by lazy { getSharedPreferences("library", MODE_PRIVATE) }
     private val collection by lazy { getSharedPreferences("collection", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
-    private val refresh = Runnable { channel.invokeMethod("changed", null) }
+    private var refreshScheduled = false
+    private val refresh = Runnable {
+        refreshScheduled = false
+        channel.invokeMethod("changed", null)
+    }
+    private var activeScan: Runnable? = null
     private val observer = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean, uri: Uri?) {
             // Android reports both individual volume and merged external URIs.
             val parts = uri?.pathSegments
             if (parts != null && parts.size >= 2 && parts[1] !in listOf("audio", "file")) return
-            handler.removeCallbacks(refresh)
-            handler.postDelayed(refresh, 600)
+            // Batch bursts without postponing refresh indefinitely during a copy.
+            if (activeScan == null && !refreshScheduled) {
+                refreshScheduled = true
+                handler.postDelayed(refresh, 200)
+            }
         }
     }
     private var pending: MethodChannel.Result? = null
@@ -71,9 +83,9 @@ class MainActivity : AudioServiceActivity() {
                         Uri.parse("package:$packageName")))
                     result.success(null)
                 }
-                "tracks" -> when {
+                "tracks", "rescan" -> when {
                     checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED ->
-                        queryMusic(result)
+                        if (call.method == "rescan") rescan(result) else queryMusic(result)
                     pending != null -> result.error("busy", null, null)
                     call.arguments != true -> result.error("permission", null, null)
                     else -> {
@@ -132,6 +144,43 @@ class MainActivity : AudioServiceActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == SongFiles.DELETE) files.confirmationResult(resultCode == RESULT_OK)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun rescan(result: MethodChannel.Result) {
+        if (activeScan != null) return result.error("busy", null, null)
+        handler.removeCallbacks(refresh)
+        refreshScheduled = false
+        val finish = Runnable {
+            activeScan = null
+            queryMusic(result)
+        }
+        activeScan = finish
+        fun complete() {
+            if (activeScan !== finish || isDestroyed) return
+            handler.removeCallbacks(finish)
+            finish.run()
+        }
+        // Older scanners may omit callbacks. Always return the available index.
+        handler.postDelayed(finish, 8000)
+        worker.execute {
+            try {
+                val roots = if (Build.VERSION.SDK_INT >= 30) {
+                    getSystemService(StorageManager::class.java).storageVolumes.mapNotNull { it.directory }
+                } else listOf(Environment.getExternalStorageDirectory())
+                val folders = listOf(Environment.DIRECTORY_MUSIC, Environment.DIRECTORY_DOWNLOADS)
+                val paths = roots.flatMap { root -> folders.map { File(root, it).absolutePath } }
+                var remaining = paths.size
+                if (remaining == 0) throw IllegalStateException("No mounted storage")
+                MediaScannerConnection.scanFile(applicationContext, paths.toTypedArray(), null) { _, _ ->
+                    handler.post {
+                        if (--remaining == 0) complete()
+                    }
+                }
+            } catch (_: Exception) {
+                handler.post { complete() }
+            }
+        }
     }
 
     private fun queryMusic(result: MethodChannel.Result) {

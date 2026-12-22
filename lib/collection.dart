@@ -25,8 +25,9 @@ enum Shelf {
 enum HistoryAction { favorite, started, qualified }
 
 class Playlists {
-  final _lists = <String, Set<String>>{};
+  var _lists = <String, Set<String>>{};
   Iterable<String> get names => _lists.keys;
+  int count(String name) => _lists[name]?.length ?? 0;
   bool contains(String name, Track song) =>
       _lists[name]?.contains(song.uri) ?? false;
   List<Track> tracks(String name, Map<String, Track> library) => [
@@ -61,6 +62,50 @@ class Playlists {
       _lists.remove(name);
       rethrow;
     }
+  }
+
+  Future<void> _replace(Map<String, Set<String>> next) async {
+    final original = _lists;
+    _lists = next;
+    try {
+      await _save();
+    } catch (_) {
+      _lists = original;
+      rethrow;
+    }
+  }
+
+  Future<void> rename(String name, String replacement) async {
+    if (name == replacement || !_lists.containsKey(name)) return;
+    if (_lists.containsKey(replacement)) {
+      throw ArgumentError('Playlist already exists');
+    }
+    await _replace({
+      for (final item in _lists.entries)
+        (item.key == name ? replacement : item.key): item.value,
+    });
+  }
+
+  Future<void> delete(String name) => _replace({..._lists}..remove(name));
+
+  Future<void> reorder(
+    String name,
+    List<Track> visible,
+    int from,
+    int to,
+  ) async {
+    final original = _lists[name];
+    if (original == null || from == to) return;
+    final order = visible.map((song) => song.uri).toList();
+    final shown = order.toSet();
+    if (!original.containsAll(shown)) return;
+    order.insert(to, order.removeAt(from));
+    // Keep hidden or temporarily unavailable tracks in their saved slots.
+    var index = 0;
+    final reordered = <String>{
+      for (final uri in original) shown.contains(uri) ? order[index++] : uri,
+    };
+    await _replace({..._lists, name: reordered});
   }
 
   Future<void> add(String name, Track song) async {
