@@ -278,7 +278,7 @@ class SongInfo extends StatelessWidget {
   );
 }
 
-enum PlaylistAction { rename, delete }
+enum PlaylistAction { rename, cover, delete }
 
 class PlaylistOptions extends StatelessWidget {
   const PlaylistOptions(this.name, this.onAction, {super.key});
@@ -300,6 +300,7 @@ class PlaylistOptions extends StatelessWidget {
         value: PlaylistAction.rename,
         child: Text('Rename playlist'),
       ),
+      PopupMenuItem(value: PlaylistAction.cover, child: Text('Change cover')),
       PopupMenuItem(
         value: PlaylistAction.delete,
         child: Text('Delete playlist', style: TextStyle(color: rose)),

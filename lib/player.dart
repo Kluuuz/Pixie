@@ -5,12 +5,18 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
+part 'session.dart';
+
 typedef Track = ({
   String title,
   String artist,
   String uri,
   int duration,
   String kind,
+  String album,
+  int albumId,
+  String folder,
+  int added,
 });
 
 class Filters {
@@ -60,6 +66,11 @@ class MusicLibrary {
   Future<void> save(Filters value) =>
       channel.invokeMethod<void>('saveFilters', value.encode());
 
+  static String label(String? value, String fallback) =>
+      value == null || value.trim().isEmpty || value == '<unknown>'
+      ? fallback
+      : value.trim();
+
   Future<List<Track>> load({bool request = false, bool rescan = false}) async {
     final rows = await channel.invokeListMethod<dynamic>(
       rescan ? 'rescan' : 'tracks',
@@ -70,11 +81,13 @@ class MusicLibrary {
       final uri = row['uri'] as String;
       unique[uri] = (
         title: row['title'] as String,
-        artist: row['artist'] == '<unknown>'
-            ? 'Unknown artist'
-            : row['artist'] as String,
+        artist: label(row['artist'], 'Unknown artist'),
         uri: uri,
         duration: row['duration'] as int? ?? 0,
+        album: label(row['album'], 'Unknown album'),
+        albumId: row['albumId'] as int? ?? 0,
+        folder: label(row['folder'], 'Unknown folder'),
+        added: row['added'] as int? ?? 0,
         kind: row['kind'] as String? ?? 'music',
       );
     }
@@ -92,6 +105,7 @@ class Playback extends ChangeNotifier {
     _errors = audio.errorStream.listen((_) => _fail());
     _durations = audio.durationStream.listen((_) => _syncListening());
     _states = audio.playerStateStream.listen((state) {
+      _session?.sync();
       _syncListening();
       if (!loading &&
           !failed &&
@@ -111,6 +125,30 @@ class Playback extends ChangeNotifier {
   }
 
   final AudioPlayer audio;
+  _PlaybackSession? _session;
+  void restoreSession(Map<String, String> data, Map<String, Track> library) {
+    if (_session != null || _closed) return;
+    _session = _PlaybackSession(this);
+    if (track == null) _session!.restore(data, library);
+  }
+
+  void checkpoint() => _session?.savePosition();
+
+  Timer? _sleep;
+  DateTime? sleepUntil;
+  void setSleepTimer(Duration? delay) {
+    _sleep?.cancel();
+    sleepUntil = delay == null ? null : DateTime.now().add(delay);
+    if (delay != null) {
+      _sleep = Timer(delay, () {
+        sleepUntil = null;
+        unawaited(pause());
+        notifyListeners();
+      });
+    }
+    notifyListeners();
+  }
+
   final _listens = StreamController<ListenEvent>.broadcast();
   Stream<ListenEvent> get listens => _listens.stream;
   late final StreamSubscription<Duration?> _durations;
@@ -320,6 +358,7 @@ class Playback extends ChangeNotifier {
     int index, {
     List<Track>? queue,
     bool fixedOrder = false,
+    Duration? restoreAt,
   }) async {
     if (loading || _closed) return;
     _resetListening();
@@ -332,7 +371,7 @@ class Playback extends ChangeNotifier {
     final operation = ++_operation;
     _index = index;
     if (queue != null && shuffled) _shuffle();
-    _playWhenReady = true;
+    _playWhenReady = restoreAt == null;
     final song = _queue[_index];
     loading = true;
     failed = false;
@@ -340,7 +379,10 @@ class Playback extends ChangeNotifier {
     try {
       await audio.pause();
       if (_closed || operation != _operation) return;
-      await audio.setAudioSource(AudioSource.uri(Uri.parse(song.uri)));
+      await audio.setAudioSource(
+        AudioSource.uri(Uri.parse(song.uri)),
+        initialPosition: restoreAt,
+      );
       if (_closed || failed || operation != _operation) return;
       loading = false;
       if (_playWhenReady) {
@@ -407,6 +449,9 @@ class Playback extends ChangeNotifier {
   }
 
   Future<void> stop() async {
+    checkpoint();
+    _sleep?.cancel();
+    sleepUntil = null;
     _resetListening();
     _operation++;
     _normalOrder = null;
@@ -423,6 +468,7 @@ class Playback extends ChangeNotifier {
     _syncListening();
     try {
       await audio.seek(position);
+      if (operation == _operation) checkpoint();
     } catch (_) {
       if (operation == _operation) _fail();
     } finally {
@@ -435,6 +481,8 @@ class Playback extends ChangeNotifier {
 
   @override
   void dispose() {
+    _sleep?.cancel();
+    _session?.dispose();
     _closed = true;
     _resetListening();
     _listens.close();

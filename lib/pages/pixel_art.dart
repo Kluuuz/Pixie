@@ -1,4 +1,6 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -19,6 +21,23 @@ class Cover extends StatelessWidget {
   final ListeningHistory history;
   final Track song;
   final double size;
+
+  Future<Uint8List?> _thumbnail(BuildContext context) {
+    if (!Scrollable.recommendDeferredLoadingForContext(context)) {
+      return history.artwork(song.uri);
+    }
+    return _afterFling(context);
+  }
+
+  // Avoid queuing native thumbnail reads for rows that fly past.
+  Future<Uint8List?> _afterFling(BuildContext context) async {
+    do {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!context.mounted) return null;
+    } while (Scrollable.recommendDeferredLoadingForContext(context));
+    return history.artwork(song.uri);
+  }
+
   @override
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(size * .22),
@@ -26,7 +45,7 @@ class Cover extends StatelessWidget {
       dimension: size,
       child: FutureBuilder(
         key: ValueKey(song.uri),
-        future: history.artwork(song.uri),
+        future: _thumbnail(context),
         builder: (context, snapshot) {
           final fallback = Landscape(
             song.title.codeUnits.fold<int>(0, (a, b) => a + b) % 3,
@@ -323,6 +342,8 @@ class _PixelPainter extends CustomPainter {
 class _LandscapePainter extends CustomPainter {
   const _LandscapePainter(this.scene);
   final int scene;
+  // Reuse the three original vector scenes across rows and screen sizes.
+  static final _pictures = <int, ui.Picture>{};
   static const palettes = [
     [
       0xff321366,
@@ -354,7 +375,18 @@ class _LandscapePainter extends CustomPainter {
   ];
   @override
   void paint(Canvas canvas, Size size) {
+    final picture = _pictures.putIfAbsent(scene, () {
+      final recorder = ui.PictureRecorder();
+      _drawScene(Canvas(recorder));
+      return recorder.endRecording();
+    });
+    canvas.save();
     canvas.scale(size.width / 56, size.height / 56);
+    canvas.drawPicture(picture);
+    canvas.restore();
+  }
+
+  void _drawScene(Canvas canvas) {
     final colors = palettes[scene];
     final p = Paint()..isAntiAlias = false;
     final random = math.Random(87 + scene);

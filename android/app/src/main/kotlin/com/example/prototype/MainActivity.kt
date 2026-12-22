@@ -30,6 +30,10 @@ class MainActivity : AudioServiceActivity() {
     private lateinit var channel: MethodChannel
     private val prefs by lazy { getSharedPreferences("library", MODE_PRIVATE) }
     private val collection by lazy { getSharedPreferences("collection", MODE_PRIVATE) }
+    private val session by lazy { getSharedPreferences("playback", MODE_PRIVATE) }
+    // Keep periodic progress writes independent of the potentially large queue.
+    private val progress by lazy { getSharedPreferences("playback_progress", MODE_PRIVATE) }
+    private var picking: MethodChannel.Result? = null
     private val handler = Handler(Looper.getMainLooper())
     private var refreshScheduled = false
     private val refresh = Runnable {
@@ -58,6 +62,36 @@ class MainActivity : AudioServiceActivity() {
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pixie/music")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "session" -> result.success(session.all + progress.all)
+                "saveSession" -> {
+                    val values = call.arguments as Map<*, *>
+                    val queue = session.edit()
+                    val state = progress.edit()
+                    var orderChanged = false
+                    for ((key, value) in values) {
+                        val editor = if (key == "order" || key == "normal" || key == "pending") {
+                            orderChanged = true
+                            queue
+                        } else state
+                        editor.putString(key as String, value as String?)
+                    }
+                    if (orderChanged) queue.apply()
+                    state.apply()
+                    result.success(null)
+                }
+                "pickCover" -> {
+                    if (picking != null) return@setMethodCallHandler result.error("busy", null, null)
+                    try {
+                        picking = result
+                        startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply {
+                            type = "image/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                        }, 6174)
+                    } catch (_: Exception) {
+                        picking = null
+                        result.error("picker", null, null)
+                    }
+                }
                 "songInfo" -> files.info(call.arguments as String, result)
                 "deleteSong" -> files.delete(call.arguments as String, result)
                 "playlists" -> result.success(prefs.getString("playlists", null))
@@ -143,6 +177,23 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 6174) {
+            val result = picking ?: return
+            picking = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null || uri.scheme != "content") {
+                result.success(null)
+                return
+            }
+            covers.execute {
+                try {
+                    result.success(PlaylistCover.read(contentResolver, uri))
+                } catch (_: Exception) {
+                    result.error("cover", null, null)
+                }
+            }
+            return
+        }
         if (requestCode == SongFiles.DELETE) files.confirmationResult(resultCode == RESULT_OK)
     }
 
@@ -190,11 +241,11 @@ class MainActivity : AudioServiceActivity() {
                 val uri = Media.EXTERNAL_CONTENT_URI
                 val columns = mutableListOf(Media._ID, Media.TITLE, Media.ARTIST,
                     Media.DURATION, Media.IS_MUSIC, Media.IS_RINGTONE, Media.IS_NOTIFICATION,
-                    Media.IS_ALARM, Media.DISPLAY_NAME)
+                    Media.IS_ALARM, Media.DISPLAY_NAME, Media.ALBUM, Media.DATE_ADDED, Media.ALBUM_ID)
                 if (Build.VERSION.SDK_INT >= 29) {
                     columns.add(Media.VOLUME_NAME)
                     columns.add(Media.RELATIVE_PATH)
-                }
+                } else columns.add(Media.DATA)
                 if (Build.VERSION.SDK_INT >= 31) columns.add(Media.IS_RECORDING)
                 val songs = mutableListOf<Map<String, Any>>()
                 val cursor = contentResolver.query(uri, columns.toTypedArray(),
@@ -203,6 +254,7 @@ class MainActivity : AudioServiceActivity() {
                 cursor.use {
                     val volume = it.getColumnIndex("volume_name")
                     val path = it.getColumnIndex("relative_path")
+                    val legacyPath = it.getColumnIndex("_data")
                     val recording = it.getColumnIndex("is_recording")
                     val volumes = mutableMapOf<String, Uri>()
                     while (it.moveToNext()) {
@@ -224,6 +276,13 @@ class MainActivity : AudioServiceActivity() {
                             "title" to (it.getString(1) ?: it.getString(8) ?: "Untitled"),
                             "artist" to (it.getString(2) ?: "Unknown artist"),
                             "duration" to it.getLong(3),
+                            "album" to it.getString(9).orEmpty(),
+                            "added" to it.getLong(10),
+                            "albumId" to it.getLong(11),
+                            "folder" to if (legacyPath >= 0) {
+                                it.getString(legacyPath)?.let { file -> File(file).parent }.orEmpty()
+                            } else if (folder.isBlank()) "" else
+                                (if (name == "external_primary") "" else "$name / ") + folder.trimEnd('/'),
                             "kind" to kind
                         ))
                     }
