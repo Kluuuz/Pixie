@@ -15,6 +15,52 @@ enum Shelf {
 
 enum HistoryAction { favorite, started, qualified }
 
+class Playlists {
+  final _lists = <String, Set<String>>{};
+  Iterable<String> get names => _lists.keys;
+  bool contains(String name, Track song) =>
+      _lists[name]?.contains(song.uri) ?? false;
+  List<Track> tracks(String name, Map<String, Track> library) => [
+    for (final uri in _lists[name] ?? const <String>{}) ?library[uri],
+  ];
+
+  Future<void> restore() async {
+    final raw = await MusicLibrary.channel.invokeMethod<String>('playlists');
+    if (raw == null) return;
+    final data = jsonDecode(raw) as Map<String, dynamic>;
+    for (final item in data.entries) {
+      _lists[item.key] = Set<String>.from(item.value);
+    }
+  }
+
+  Future<void> _save() => MusicLibrary.channel.invokeMethod<void>(
+    'savePlaylists',
+    jsonEncode({
+      for (final item in _lists.entries) item.key: item.value.toList(),
+    }),
+  );
+
+  Future<void> add(String name, Track song) async {
+    final items = _lists.putIfAbsent(name, () => <String>{});
+    if (!items.add(song.uri)) return;
+    try {
+      await _save();
+    } catch (_) {
+      items.remove(song.uri);
+      if (items.isEmpty) _lists.remove(name);
+      rethrow;
+    }
+  }
+
+  Future<void> forget(String uri) async {
+    var changed = false;
+    for (final list in _lists.values) {
+      if (list.remove(uri)) changed = true;
+    }
+    if (changed) await _save();
+  }
+}
+
 class ListeningHistory {
   final _entries =
       <String, ({bool favorite, int plays, int last, int qualifiedAt})>{};
@@ -37,6 +83,10 @@ class ListeningHistory {
   }
 
   bool liked(Track track) => _entries[track.uri]?.favorite ?? false;
+  void forget(String uri) {
+    _entries.remove(uri);
+    _covers.remove(uri);
+  }
 
   Future<void> record(Track song, HistoryAction action) async {
     final old =

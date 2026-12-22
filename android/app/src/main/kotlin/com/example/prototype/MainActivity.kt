@@ -21,6 +21,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceActivity() {
     private val worker = Executors.newSingleThreadExecutor()
+    private val files by lazy { SongFiles(this, worker) }
     private val covers = Executors.newSingleThreadExecutor()
     private lateinit var channel: MethodChannel
     private val prefs by lazy { getSharedPreferences("library", MODE_PRIVATE) }
@@ -45,6 +46,13 @@ class MainActivity : AudioServiceActivity() {
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pixie/music")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "songInfo" -> files.info(call.arguments as String, result)
+                "deleteSong" -> files.delete(call.arguments as String, result)
+                "playlists" -> result.success(prefs.getString("playlists", null))
+                "savePlaylists" -> {
+                    prefs.edit().putString("playlists", call.arguments as String).apply()
+                    result.success(null)
+                }
                 "collection" -> result.success(collection.all)
                 "saveEntry" -> {
                     val uri = call.argument<String>("uri")!!
@@ -106,6 +114,10 @@ class MainActivity : AudioServiceActivity() {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == SongFiles.WRITE) {
+            files.permissionResult(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            return
+        }
         if (requestCode != 42) return
         val result = pending ?: return
         pending = null
@@ -114,6 +126,11 @@ class MainActivity : AudioServiceActivity() {
         } else {
             result.error("denied", null, null)
         }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == SongFiles.DELETE) files.confirmationResult(resultCode == RESULT_OK)
     }
 
     private fun queryMusic(result: MethodChannel.Result) {

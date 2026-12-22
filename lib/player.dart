@@ -98,14 +98,49 @@ class Playback extends ChangeNotifier {
   late final StreamSubscription<PlayerException> _errors;
   late final StreamSubscription<PlayerState> _states;
   List<Track> _queue = const [];
+  final _pending = <Track>[];
+  bool _fixedOrder = false;
+  int get pendingCount => _pending.length;
+  Track pendingAt(int index) => _pending[index];
+  void enqueue(Track song) {
+    _pending.add(song);
+    notifyListeners();
+  }
+
+  void removePending(int index) {
+    _pending.removeAt(index);
+    notifyListeners();
+  }
+
+  void clearPending() {
+    _pending.clear();
+    notifyListeners();
+  }
+
+  Future<void> playPending(int index) async {
+    if (loading || _closed) return;
+    final song = _pending.removeAt(index);
+    // Keep the previous track reachable, and don't replay a promoted song
+    // when the automatic list catches up with the manual queue.
+    final order = <Track>[
+      ..._queue.take(_index + 1),
+      song,
+      if (_index >= 0)
+        ..._queue.skip(_index + 1).where((item) => item.uri != song.uri),
+    ];
+    await select(_index + 1, queue: order, fixedOrder: true);
+  }
+
   int _index = -1;
   int _operation = 0;
   bool _playWhenReady = false;
   bool get starting => loading && _playWhenReady;
   Track? get track => _index < 0 ? null : _queue[_index];
   bool get hasPrevious => _index > 0;
-  bool get hasNext => _index >= 0 && _index + 1 < _queue.length;
+  bool get hasNext =>
+      _index >= 0 && (_pending.isNotEmpty || _index + 1 < _queue.length);
   Future<void> next() async {
+    if (_pending.isNotEmpty) return playPending(0);
     if (hasNext) await select(_index + 1);
   }
 
@@ -113,11 +148,30 @@ class Playback extends ChangeNotifier {
     if (hasPrevious) await select(_index - 1);
   }
 
-  void updateQueue(List<Track> visible) {
-    final current = track?.uri;
-    _queue = visible;
-    if (current == null) return;
-    _index = visible.indexWhere((item) => item.uri == current);
+  void updateQueue(List<Track> visible, {Map<String, Track>? library}) {
+    final current = track;
+    final lookup = library ?? {for (final song in visible) song.uri: song};
+    _pending.removeWhere((song) => !lookup.containsKey(song.uri));
+    for (var i = 0; i < _pending.length; i++) {
+      _pending[i] = lookup[_pending[i].uri]!;
+    }
+    if (current != null && _fixedOrder) {
+      final prior = _queue
+          .take(_index)
+          .where((song) => lookup.containsKey(song.uri))
+          .length;
+      _queue = [for (final song in _queue) ?lookup[song.uri]];
+      _index = lookup.containsKey(current.uri) ? prior : -1;
+    } else {
+      _queue = visible;
+      _index = current == null
+          ? -1
+          : visible.indexWhere((item) => item.uri == current.uri);
+    }
+    if (current == null) {
+      notifyListeners();
+      return;
+    }
     if (_index < 0) {
       unawaited(stop());
       return;
@@ -187,12 +241,19 @@ class Playback extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> select(int index, {List<Track>? queue}) async {
+  Future<void> select(
+    int index, {
+    List<Track>? queue,
+    bool fixedOrder = false,
+  }) async {
     if (loading || _closed) return;
     _resetListening();
     // Replace the queue and current index together so the Android media
     // session stays active even if the old track isn't in the new playlist.
-    if (queue != null) _queue = queue;
+    if (queue != null) {
+      _queue = queue;
+      _fixedOrder = fixedOrder;
+    }
     final operation = ++_operation;
     _index = index;
     _playWhenReady = true;
