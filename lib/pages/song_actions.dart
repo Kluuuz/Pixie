@@ -9,6 +9,7 @@ import 'selection.dart';
 enum SongAction {
   queue('Add to Queue', Icons.queue_music),
   playlist('Add to Playlist', Icons.playlist_add),
+  remove('Remove from Playlist', Icons.playlist_remove),
   delete('Delete', Icons.delete_outline),
   info('Song Info', Icons.info_outline);
 
@@ -18,7 +19,13 @@ enum SongAction {
 }
 
 class SongMenu extends StatelessWidget {
-  const SongMenu(this.song, this.history, {super.key});
+  const SongMenu(
+    this.song,
+    this.history, {
+    required this.inPlaylist,
+    super.key,
+  });
+  final bool inPlaylist;
   final Track song;
   final ListeningHistory history;
   @override
@@ -34,19 +41,20 @@ class SongMenu extends StatelessWidget {
           ),
           const Divider(color: Color(0xff69418c)),
           for (final action in SongAction.values)
-            ListTile(
-              leading: Icon(
-                action.icon,
-                color: action == SongAction.delete ? rose : lavender,
-              ),
-              title: Text(
-                action.label,
-                style: TextStyle(
-                  color: action == SongAction.delete ? rose : Colors.white,
+            if (action != SongAction.remove || inPlaylist)
+              ListTile(
+                leading: Icon(
+                  action.icon,
+                  color: action == SongAction.delete ? rose : lavender,
                 ),
+                title: Text(
+                  action.label,
+                  style: TextStyle(
+                    color: action == SongAction.delete ? rose : Colors.white,
+                  ),
+                ),
+                onTap: () => Navigator.pop(context, action),
               ),
-              onTap: () => Navigator.pop(context, action),
-            ),
         ],
       ),
     ),
@@ -54,9 +62,9 @@ class SongMenu extends StatelessWidget {
 }
 
 class PlaylistPicker extends StatefulWidget {
-  const PlaylistPicker(this.lists, this.song, {super.key});
+  const PlaylistPicker(this.lists, {this.song, super.key});
   final Playlists lists;
-  final Track song;
+  final Track? song;
   @override
   State<PlaylistPicker> createState() => _PlaylistPickerState();
 }
@@ -79,7 +87,7 @@ class _PlaylistPickerState extends State<PlaylistPicker> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     backgroundColor: plum,
-    title: const Text('Add to Playlist'),
+    title: Text(widget.song == null ? 'Create playlist' : 'Add to Playlist'),
     scrollable: true,
     content: SizedBox(
       width: 360,
@@ -87,6 +95,7 @@ class _PlaylistPickerState extends State<PlaylistPicker> {
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
+            autofocus: widget.song == null,
             maxLength: 48,
             decoration: InputDecoration(
               labelText: 'New playlist name',
@@ -98,16 +107,17 @@ class _PlaylistPickerState extends State<PlaylistPicker> {
             },
             onSubmitted: (_) => create(),
           ),
-          for (final list in widget.lists.names)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(list, maxLines: 2, overflow: TextOverflow.ellipsis),
-              trailing: widget.lists.contains(list, widget.song)
-                  ? const Icon(Icons.check, color: rose)
-                  : const Icon(Icons.add, color: lavender),
-              enabled: !widget.lists.contains(list, widget.song),
-              onTap: () => Navigator.pop(context, list),
-            ),
+          if (widget.song case final song?)
+            for (final list in widget.lists.names)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(list, maxLines: 2, overflow: TextOverflow.ellipsis),
+                trailing: widget.lists.contains(list, song)
+                    ? const Icon(Icons.check, color: rose)
+                    : const Icon(Icons.add, color: lavender),
+                enabled: !widget.lists.contains(list, song),
+                onTap: () => Navigator.pop(context, list),
+              ),
         ],
       ),
     ),
@@ -116,7 +126,10 @@ class _PlaylistPickerState extends State<PlaylistPicker> {
         onPressed: () => Navigator.pop(context),
         child: const Text('Cancel'),
       ),
-      FilledButton(onPressed: create, child: const Text('Create & add')),
+      FilledButton(
+        onPressed: create,
+        child: Text(widget.song == null ? 'Create' : 'Create & add'),
+      ),
     ],
   );
 }

@@ -40,14 +40,38 @@ class Playlists {
     }),
   );
 
+  Future<void> create(String name) async {
+    if (_lists.containsKey(name)) return;
+    _lists[name] = <String>{};
+    try {
+      await _save();
+    } catch (_) {
+      _lists.remove(name);
+      rethrow;
+    }
+  }
+
   Future<void> add(String name, Track song) async {
+    final existed = _lists.containsKey(name);
     final items = _lists.putIfAbsent(name, () => <String>{});
     if (!items.add(song.uri)) return;
     try {
       await _save();
     } catch (_) {
       items.remove(song.uri);
-      if (items.isEmpty) _lists.remove(name);
+      if (!existed) _lists.remove(name);
+      rethrow;
+    }
+  }
+
+  Future<void> remove(String name, Track song) async {
+    final original = _lists[name];
+    if (original == null || !original.contains(song.uri)) return;
+    _lists[name] = {...original}..remove(song.uri);
+    try {
+      await _save();
+    } catch (_) {
+      _lists[name] = original;
       rethrow;
     }
   }

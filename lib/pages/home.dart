@@ -202,12 +202,31 @@ class _HomeState extends State<MyHomePage> {
       );
   }
 
+  Future<void> createPlaylist() async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => PlaylistPicker(playlists),
+    );
+    if (!mounted || name == null) return;
+    try {
+      await playlists.create(name);
+      if (!mounted) return;
+      setState(updateResults);
+      message('Created $name');
+    } on PlatformException {
+      if (mounted) message('Could not save playlist. Try again.');
+    }
+  }
+
   Future<void> actionsFor(Track song) async {
+    final selectedPlaylist = playlist;
     final action = await showModalBottomSheet<SongAction>(
       context: context,
+      isScrollControlled: selectedPlaylist != null,
       backgroundColor: plum,
       showDragHandle: true,
-      builder: (_) => SongMenu(song, history),
+      builder: (_) =>
+          SongMenu(song, history, inPlaylist: selectedPlaylist != null),
     );
     if (!mounted || action == null) return;
     if (!byUri.containsKey(song.uri)) {
@@ -221,7 +240,7 @@ class _HomeState extends State<MyHomePage> {
         case SongAction.playlist:
           final name = await showDialog<String>(
             context: context,
-            builder: (_) => PlaylistPicker(playlists, song),
+            builder: (_) => PlaylistPicker(playlists, song: song),
           );
           if (!mounted || name == null) return;
           if (!byUri.containsKey(song.uri)) {
@@ -231,6 +250,12 @@ class _HomeState extends State<MyHomePage> {
           if (!mounted) return;
           setState(updateResults);
           message('Added to $name');
+        case SongAction.remove:
+          if (selectedPlaylist == null) return;
+          await playlists.remove(selectedPlaylist, song);
+          if (!mounted) return;
+          setState(updateResults);
+          message('Removed from $selectedPlaylist');
         case SongAction.delete:
           if (!await confirmDelete(context, song) || !mounted) return;
           final deleted = await MusicLibrary.channel.invokeMethod<bool>(
@@ -362,6 +387,7 @@ class _HomeState extends State<MyHomePage> {
         child: Column(
           children: [
             SelectionHeader(
+              onCreate: createPlaylist,
               history: history,
               featured: popular.firstOrNull ?? songs.first,
               hasHistory: popular.isNotEmpty,
@@ -430,7 +456,7 @@ class _HomeState extends State<MyHomePage> {
                   searching
                       ? 'No matching songs'
                       : playlist != null
-                      ? 'No available songs in this playlist.'
+                      ? 'No songs here yet. In All Songs, open a song’s menu and choose Add to Playlist.'
                       : shelf == Shelf.favorites
                       ? 'Tap a heart to save a song here.'
                       : 'Play a song to start this playlist.',

@@ -11,6 +11,7 @@ class SelectionHeader extends StatelessWidget {
     required this.featured,
     required this.favorites,
     required this.onOpen,
+    required this.onCreate,
     required this.onPlay,
     required this.onFavorite,
     required this.hasHistory,
@@ -19,6 +20,7 @@ class SelectionHeader extends StatelessWidget {
   final Track featured;
   final List<Track> favorites;
   final ValueChanged<Shelf> onOpen;
+  final VoidCallback onCreate;
   final ValueChanged<Track> onPlay;
   final ValueChanged<Track> onFavorite;
   final bool hasHistory;
@@ -127,49 +129,90 @@ class SelectionHeader extends StatelessWidget {
             const SizedBox(height: 22),
             const SectionTitle('Your playlists', 'note'),
             const SizedBox(height: 14),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final shelf in [
-                  Shelf.recent,
-                  Shelf.favorites,
-                  Shelf.popular,
-                ]) ...[
-                  if (shelf != Shelf.recent) const SizedBox(width: 14),
-                  Expanded(
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => onOpen(shelf),
-                      child: Column(
-                        children: [
-                          AspectRatio(
-                            aspectRatio: 1,
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(15),
-                              child: RepaintBoundary(
-                                child: Landscape(
-                                  shelf.index,
-                                  emblem: switch (shelf) {
-                                    Shelf.recent => 'clock',
-                                    Shelf.favorites => 'heart',
-                                    Shelf.popular => 'bars',
-                                  },
+            LayoutBuilder(
+              builder: (context, box) {
+                final largeText =
+                    MediaQuery.textScalerOf(context).scale(12) > 15;
+                final columns = box.maxWidth < 320 || largeText ? 2 : 4;
+                const gap = 12.0;
+                final width = (box.maxWidth - gap * (columns - 1)) / columns;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: 14,
+                  children: [
+                    for (final shelf in <Shelf?>[
+                      null,
+                      Shelf.recent,
+                      Shelf.favorites,
+                      Shelf.popular,
+                    ])
+                      SizedBox(
+                        width: width,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: shelf == null ? onCreate : () => onOpen(shelf),
+                          child: Column(
+                            children: [
+                              AspectRatio(
+                                aspectRatio: 1,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(15),
+                                  child: RepaintBoundary(
+                                    child: shelf == null
+                                        ? Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              Image.asset(
+                                                'assets/branding/create_playlist.png',
+                                                fit: BoxFit.cover,
+                                                filterQuality:
+                                                    FilterQuality.none,
+                                                excludeFromSemantics: true,
+                                              ),
+                                              const Center(
+                                                child: PixelIcon(
+                                                  'plus',
+                                                  size: 32,
+                                                  color: Colors.white,
+                                                  shadow: true,
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : Landscape(
+                                            shelf.index,
+                                            emblem: switch (shelf) {
+                                              Shelf.recent => 'clock',
+                                              Shelf.favorites => 'heart',
+                                              Shelf.popular => 'bars',
+                                            },
+                                          ),
+                                  ),
                                 ),
                               ),
-                            ),
+                              const SizedBox(height: 9),
+                              Text(
+                                switch (shelf) {
+                                  null => 'Create',
+                                  Shelf.recent => 'Recent',
+                                  _ => shelf.label,
+                                },
+                                semanticsLabel: shelf == null
+                                    ? 'Create playlist'
+                                    : null,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 9),
-                          Text(
-                            shelf == Shelf.recent ? 'Recent' : shelf.label,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 12, height: 1.4),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ),
-                ],
-              ],
+                  ],
+                );
+              },
             ),
           ],
         ),

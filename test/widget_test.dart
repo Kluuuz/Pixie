@@ -334,6 +334,92 @@ void main() {
     expect(find.text('Unknown'), findsWidgets);
   });
 
+  testWidgets(
+    'Home creates an empty playlist left of Recent and it accepts songs after restart',
+    (tester) async {
+      Future<dynamic> library(MethodCall _) async => songs;
+      await showHome(tester, library);
+      final create = find.text('Create');
+      final recent = tester.getCenter(find.text('Recent'));
+      expect(tester.getCenter(create).dx, lessThan(recent.dx));
+      expect(tester.getCenter(create).dy, recent.dy);
+      await tester.tap(create);
+      await tester.pumpAndSettle();
+      final save = find.widgetWithText(FilledButton, 'Create');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a name'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '  Night drive  ');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Night drive'), findsOneWidget);
+      expect(jsonDecode(playlists!), {'Night drive': []});
+      await tester.pumpWidget(const SizedBox.shrink());
+      await showHome(tester, library);
+      await tester.tap(create);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'NIGHT DRIVE');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Playlist already exists'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await openSongs(tester);
+      await action(tester, 'Add to Playlist');
+      await tester.tap(find.text('Night drive'));
+      await tester.pumpAndSettle();
+      expect(jsonDecode(playlists!), {
+        'Night drive': [songs.first['uri']],
+      });
+    },
+  );
+
+  testWidgets('Remove from Playlist only changes the open playlist', (
+    tester,
+  ) async {
+    final uri = songs.first['uri']!;
+    playlists = jsonEncode({
+      'Day': [uri],
+      'Night': [uri],
+    });
+    Future<dynamic> library(MethodCall call) async {
+      expect(call.method, isNot('deleteSong'));
+      return songs;
+    }
+
+    await showHome(tester, library);
+    await tester.tap(find.text('Day'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Song options'));
+    await tester.pumpAndSettle();
+    final remove = find.text('Remove from Playlist');
+    expect(
+      tester.getCenter(remove).dy,
+      greaterThan(tester.getCenter(find.text('Add to Playlist')).dy),
+    );
+    expect(
+      tester.getCenter(remove).dy,
+      lessThan(tester.getCenter(find.text('Delete')).dy),
+    );
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(find.text('Sunset'), findsNothing);
+    expect(jsonDecode(playlists!), {
+      'Day': [],
+      'Night': [uri],
+    });
+    await tester.pumpWidget(const SizedBox.shrink());
+    await showHome(tester, library);
+    await tester.tap(find.text('Night'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sunset'), findsOneWidget);
+    await openSongs(tester);
+    expect(find.text('Sunset'), findsOneWidget);
+    await tester.tap(find.byTooltip('Song options'));
+    await tester.pumpAndSettle();
+    expect(remove, findsNothing);
+  });
+
   testWidgets('named playlists persist and accept another song', (
     tester,
   ) async {
