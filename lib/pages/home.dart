@@ -1,15 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../collection.dart';
 import '../player.dart';
 import 'filters.dart';
-
-const mint = Color(0xff86ffcd);
+import 'pixel_art.dart';
+import 'selection.dart';
 
 class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, this.audio});
-  final AudioPlayer? audio;
+  const MyHomePage({super.key, required this.player});
+  final Playback player;
 
   @override
   State<MyHomePage> createState() => _HomeState();
@@ -17,11 +20,22 @@ class MyHomePage extends StatefulWidget {
 
 class _HomeState extends State<MyHomePage> {
   final library = MusicLibrary();
-  late final player = Playback(widget.audio ?? AudioPlayer());
+  Playback get player => widget.player;
   late final AppLifecycleListener lifecycle;
   List<Track> songs = [];
   List<Track> all = [];
   Filters filters = const Filters();
+  final history = ListeningHistory();
+  final search = TextEditingController();
+  late final StreamSubscription<ListenEvent> listens;
+  Map<String, Track> byUri = {};
+  List<Track> favorites = [];
+  List<Track> popular = [];
+  List<Track> results = [];
+  List<String>? queueOrder;
+  Shelf? shelf;
+  bool searching = false;
+  bool get browsing => searching || shelf != null;
   bool initialized = false;
   bool dirty = false;
   String? problem;
@@ -31,6 +45,12 @@ class _HomeState extends State<MyHomePage> {
   @override
   void initState() {
     super.initState();
+    listens = player.listens.listen(
+      (event) => remember(
+        event.song,
+        event.qualified ? HistoryAction.qualified : HistoryAction.started,
+      ),
+    );
     MusicLibrary.channel.setMethodCallHandler((call) async {
       if (call.method != 'changed' || problem != null) return;
       dirty = true;
@@ -56,11 +76,13 @@ class _HomeState extends State<MyHomePage> {
     try {
       if (!initialized) {
         filters = await library.preferences();
+        await history.restore();
         initialized = true;
       }
       if (!mounted) return;
       final rows = await library.load(request: request);
       if (!mounted) return;
+      history.clearArtwork();
       all = rows;
       applyFilters();
       problem = null;
@@ -83,7 +105,68 @@ class _HomeState extends State<MyHomePage> {
 
   void applyFilters() {
     songs = all.where(filters.allows).toList(growable: false);
-    player.updateQueue(songs);
+    byUri = {for (final song in songs) song.uri: song};
+    refreshShelves();
+    final order = queueOrder;
+    player.updateQueue(
+      order == null ? songs : [for (final uri in order) ?byUri[uri]],
+    );
+  }
+
+  void refreshShelves() {
+    favorites = history.shelf(Shelf.favorites, byUri);
+    popular = history.shelf(Shelf.popular, byUri);
+    updateResults();
+  }
+
+  void updateResults() {
+    final current = shelf;
+    final source = switch (current) {
+      null => songs,
+      Shelf.popular => popular,
+      Shelf.favorites => favorites,
+      Shelf.recent => history.shelf(Shelf.recent, byUri),
+    };
+    final query = search.text.trim().toLowerCase();
+    results = query.isEmpty
+        ? source
+        : source
+              .where(
+                (s) =>
+                    s.title.toLowerCase().contains(query) ||
+                    s.artist.toLowerCase().contains(query),
+              )
+              .toList();
+  }
+
+  void browse({Shelf? section, bool find = false}) {
+    setState(() {
+      search.clear();
+      searching = find;
+      shelf = section;
+      updateResults();
+    });
+  }
+
+  Future<void> remember(Track song, HistoryAction action) async {
+    try {
+      await history.record(song, action);
+    } on PlatformException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save library changes.')),
+        );
+      }
+    }
+    if (mounted) setState(refreshShelves);
+  }
+
+  void playFrom(List<Track> list, int index) {
+    if (player.loading) return;
+    queueOrder = identical(list, songs)
+        ? null
+        : list.map((s) => s.uri).toList();
+    player.select(index, queue: list);
   }
 
   Future<void> editFilters() async {
@@ -113,8 +196,9 @@ class _HomeState extends State<MyHomePage> {
   @override
   void dispose() {
     MusicLibrary.channel.setMethodCallHandler(null);
+    listens.cancel();
+    search.dispose();
     lifecycle.dispose();
-    player.dispose();
     super.dispose();
   }
 
@@ -138,7 +222,7 @@ class _HomeState extends State<MyHomePage> {
           padding: const EdgeInsets.all(24),
           child: Column(
             children: [
-              const Icon(Icons.library_music, size: 52, color: mint),
+              const Icon(Icons.library_music, size: 52, color: lavender),
               const SizedBox(height: 20),
               Text(
                 message,
@@ -174,83 +258,234 @@ class _HomeState extends State<MyHomePage> {
         ),
       );
     }
-    return ListView.builder(
-      itemCount: songs.length,
-      itemBuilder: (context, index) {
-        final song = songs[index];
-        final selected = song == player.track;
-        return ListTile(
-          selected: selected,
-          selectedColor: mint,
-          selectedTileColor: const Color(0xff382955),
-          leading: Icon(selected ? Icons.graphic_eq : Icons.music_note),
-          title: Text(song.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(
-            song.artist,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontFamily: 'sans-serif'),
+    return CustomScrollView(
+      key: ValueKey((searching, shelf)),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        if (!browsing)
+          SliverToBoxAdapter(
+            child: SelectionHeader(
+              history: history,
+              featured: popular.firstOrNull ?? songs.first,
+              hasHistory: popular.isNotEmpty,
+              favorites: favorites,
+              onOpen: (section) => browse(section: section),
+              onPlay: (song) => playFrom(songs, songs.indexOf(song)),
+              onFavorite: (song) =>
+                  playFrom(favorites, favorites.indexOf(song)),
+            ),
           ),
-          onTap: player.loading ? null : () => player.select(index),
-        );
-      },
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 6, 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (!browsing) const SectionTitle('All songs', 'bars'),
+                      const SizedBox(height: 4),
+                      Text(
+                        all.length == 1
+                            ? (results.isEmpty ? '0 tracks' : '1 track')
+                            : '${results.length} of ${all.length} tracks',
+                        style: const TextStyle(fontSize: 12, color: lavender),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Library filters',
+                  onPressed: editFilters,
+                  icon: const Icon(Icons.tune),
+                ),
+                IconButton(
+                  tooltip: 'Refresh library',
+                  onPressed: busy ? null : load,
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (results.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  searching
+                      ? 'No matching songs'
+                      : shelf == Shelf.favorites
+                      ? 'Tap a heart to save a song here.'
+                      : 'Play a song to start this playlist.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(height: 1.6),
+                ),
+              ),
+            ),
+          ),
+        SliverPadding(
+          padding: const EdgeInsets.only(bottom: 14),
+          sliver: SliverList.builder(
+            itemCount: results.length,
+            itemBuilder: (context, index) {
+              final song = results[index];
+              final liked = history.liked(song);
+              final selected = song.uri == player.track?.uri;
+              return Material(
+                color: selected ? const Color(0x5528094d) : Colors.transparent,
+                child: InkWell(
+                  onTap: player.loading ? null : () => playFrom(results, index),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 8, 6, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TrackLabel(history, song, selected: selected),
+                        ),
+                        if (song.duration > 0)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Text(
+                              stamp(song.duration),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: lavender,
+                              ),
+                            ),
+                          ),
+                        IconButton(
+                          tooltip: liked
+                              ? 'Remove from favorites'
+                              : 'Add to favorites',
+                          onPressed: () =>
+                              remember(song, HistoryAction.favorite),
+                          icon: PixelIcon(
+                            liked ? 'heart' : 'empty',
+                            color: liked ? rose : lavender,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      backgroundColor: const Color(0xff603ab1),
-      leading: const Icon(Icons.audiotrack, color: mint),
-      title: const Text('Pixie'),
-      actions: [
-        if (initialized && problem == null)
-          IconButton(
-            tooltip: 'Library filters',
-            onPressed: editFilters,
-            icon: const Icon(Icons.tune),
-          ),
-        if (all.isNotEmpty && problem == null)
-          IconButton(
-            tooltip: 'Refresh library',
-            onPressed: busy ? null : load,
-            icon: const Icon(Icons.refresh),
-          ),
-      ],
-    ),
-    body: SafeArea(
-      child: ListenableBuilder(
-        listenable: player,
-        builder: (context, _) => Column(
-          children: [
-            if (problem == null && all.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '${songs.length} of ${all.length} tracks',
-                    style: const TextStyle(color: mint, fontSize: 12),
+  Widget build(BuildContext context) => PopScope(
+    canPop: !browsing,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped) browse(section: searching ? shelf : null);
+    },
+    child: DecoratedBox(
+      decoration: const BoxDecoration(gradient: sky),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            appBar: AppBar(
+              backgroundColor: Colors.transparent,
+              surfaceTintColor: Colors.transparent,
+              toolbarHeight: 72,
+              titleSpacing: 6,
+              leadingWidth: 66,
+              leading: browsing
+                  ? IconButton(
+                      tooltip: 'Back to library',
+                      onPressed: () =>
+                          browse(section: searching ? shelf : null),
+                      icon: const Icon(Icons.arrow_back),
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 0, 14),
+                      child: Image.asset(
+                        'assets/branding/pixie.png',
+                        filterQuality: FilterQuality.none,
+                        excludeFromSemantics: true,
+                      ),
+                    ),
+              title: searching
+                  ? TextField(
+                      controller: search,
+                      autofocus: true,
+                      style: const TextStyle(fontSize: 16, color: Colors.white),
+                      onChanged: (_) => setState(updateResults),
+                      decoration: const InputDecoration(
+                        hintText: 'Song or artist',
+                        hintStyle: TextStyle(color: lavender),
+                        border: InputBorder.none,
+                      ),
+                    )
+                  : Text(
+                      shelf?.label ?? 'Pixie',
+                      style: const TextStyle(fontSize: 22, color: Colors.white),
+                    ),
+              actions: [
+                if (searching)
+                  IconButton(
+                    tooltip: 'Clear search',
+                    icon: const Icon(Icons.close),
+                    onPressed: () {
+                      search.clear();
+                      setState(updateResults);
+                    },
+                  )
+                else if (songs.isNotEmpty && problem == null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: IconButton.filled(
+                      tooltip: 'Search',
+                      style: IconButton.styleFrom(backgroundColor: lavender),
+                      onPressed: () => browse(section: shelf, find: true),
+                      icon: const PixelIcon(
+                        'search',
+                        color: Color(0xff401aaf),
+                        size: 20,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            body: SafeArea(
+              child: ListenableBuilder(
+                listenable: player,
+                builder: (context, _) => LayoutBuilder(
+                  builder: (context, box) => Column(
+                    children: [
+                      Expanded(child: libraryView()),
+                      if (player.track != null &&
+                          !(searching &&
+                              MediaQuery.viewInsetsOf(context).bottom > 0))
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: box.maxHeight * .45,
+                          ),
+                          child: SingleChildScrollView(child: Controls(player)),
+                        ),
+                    ],
                   ),
                 ),
               ),
-            Expanded(child: libraryView()),
-            if (player.track != null)
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(context).height * .45,
-                ),
-                child: SingleChildScrollView(child: Controls(player)),
-              ),
-          ],
+            ),
+          ),
         ),
       ),
     ),
   );
 }
+
+String stamp(int ms) =>
+    '${ms ~/ 60000}:${(ms ~/ 1000 % 60).toString().padLeft(2, '0')}';
 
 class Controls extends StatelessWidget {
   const Controls(this.player, {super.key});
@@ -260,7 +495,7 @@ class Controls extends StatelessWidget {
   Widget build(BuildContext context) {
     final audio = player.audio;
     return ColoredBox(
-      color: const Color(0xff33244f),
+      color: const Color(0xff35105e),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -273,7 +508,7 @@ class Controls extends StatelessWidget {
                     player.track!.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: mint),
+                    style: const TextStyle(color: lavender),
                   ),
                 ),
                 IconButton(
@@ -347,8 +582,6 @@ class Progress extends StatefulWidget {
 
 class _ProgressState extends State<Progress> {
   double? dragging;
-  String stamp(int ms) =>
-      '${ms ~/ 60000}:${(ms ~/ 1000 % 60).toString().padLeft(2, '0')}';
 
   @override
   Widget build(BuildContext context) => StreamBuilder<Duration>(
@@ -363,7 +596,7 @@ class _ProgressState extends State<Progress> {
           Text(stamp(value.round())),
           Expanded(
             child: Slider(
-              activeColor: mint,
+              activeColor: lavender,
               value: value,
               max: end.toDouble(),
               onChanged: end == 0 ? null : (v) => setState(() => dragging = v),
