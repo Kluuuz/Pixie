@@ -59,7 +59,8 @@ class MainActivity : AudioServiceActivity() {
                     collection.edit().putString(uri, call.argument<String>("entry")).apply()
                     result.success(null)
                 }
-                "artwork" -> thumbnail(call.arguments as String, result)
+                "artwork" -> thumbnail(call.arguments as String, result, 160)
+                "playerArtwork" -> thumbnail(call.arguments as String, result, 768)
                 "filters" -> result.success(prefs.getString("filters", null))
                 "saveFilters" -> {
                     prefs.edit().putString("filters", call.arguments as String).apply()
@@ -86,7 +87,7 @@ class MainActivity : AudioServiceActivity() {
         contentResolver.registerContentObserver(Uri.parse("content://media"), true, observer)
     }
 
-    private fun thumbnail(source: String, result: MethodChannel.Result) {
+    private fun thumbnail(source: String, result: MethodChannel.Result, size: Int) {
         val uri = Uri.parse(source)
         if (Build.VERSION.SDK_INT < 29 || uri.authority != "media") {
             result.success(null)
@@ -94,7 +95,7 @@ class MainActivity : AudioServiceActivity() {
         }
         covers.execute {
             val bytes = try {
-                val bitmap = contentResolver.loadThumbnail(uri, Size(160, 160), null)
+                val bitmap = contentResolver.loadThumbnail(uri, Size(size, size), null)
                 try {
                     val output = ByteArrayOutputStream()
                     bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)
@@ -106,7 +107,7 @@ class MainActivity : AudioServiceActivity() {
                 // MediaStore has no thumbnail for many local tracks.
                 null
             }
-            runOnUiThread { if (!isDestroyed) result.success(bytes) }
+            result.success(bytes)
         }
     }
 
@@ -178,16 +179,19 @@ class MainActivity : AudioServiceActivity() {
                         ))
                     }
                 }
-                runOnUiThread { result.success(songs) }
+                // MethodChannel.Result supports replies from worker threads.
+                // Encode large libraries here so Android's UI thread stays free.
+                result.success(songs)
             } catch (e: Exception) {
                 val code = if (e is SecurityException) "denied" else "scan"
-                runOnUiThread { result.error(code, null, null) }
+                result.error(code, null, null)
             }
         }
     }
 
     override fun onDestroy() {
-        covers.shutdownNow()
+        // Finish the bounded outstanding requests for a retained audio engine.
+        covers.shutdown()
         contentResolver.unregisterContentObserver(observer)
         handler.removeCallbacksAndMessages(null)
         worker.shutdown()

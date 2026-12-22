@@ -32,11 +32,23 @@ class Filters {
       jsonEncode({'minimum': minimum, 'extras': extras.toList()});
   factory Filters.decode(String? raw) {
     if (raw == null) return const Filters();
-    final data = jsonDecode(raw);
-    return Filters(
-      minimum: data['minimum'],
-      extras: Set<String>.from(data['extras']),
-    );
+    try {
+      if (jsonDecode(raw) case {
+        'minimum': int minimum,
+        'extras': List extras,
+      }) {
+        return Filters(
+          minimum: [0, 15, 30, 60].contains(minimum) ? minimum : 30,
+          extras: extras
+              .whereType<String>()
+              .where(categories.containsKey)
+              .toSet(),
+        );
+      }
+    } on FormatException {
+      // A damaged preference must not prevent access to the library.
+    }
+    return const Filters();
   }
 }
 
@@ -80,9 +92,13 @@ class Playback extends ChangeNotifier {
       _syncListening();
       if (!loading &&
           !failed &&
+          !_closed &&
+          audio.playing &&
           state.playing &&
           state.processingState == ProcessingState.completed) {
-        if (hasNext) {
+        if (repeat == LoopMode.one && track != null) {
+          select(_index);
+        } else if (hasNext) {
           next();
         } else {
           pause();
@@ -98,6 +114,41 @@ class Playback extends ChangeNotifier {
   late final StreamSubscription<PlayerException> _errors;
   late final StreamSubscription<PlayerState> _states;
   List<Track> _queue = const [];
+  List<Track>? _normalOrder;
+  bool get shuffled => _normalOrder != null;
+  LoopMode _repeat = LoopMode.off;
+  LoopMode get repeat => _repeat;
+  void cycleRepeat() {
+    _repeat = switch (_repeat) {
+      LoopMode.off => LoopMode.all,
+      LoopMode.all => LoopMode.one,
+      LoopMode.one => LoopMode.off,
+    };
+    notifyListeners();
+  }
+
+  void toggleShuffle() {
+    final current = track;
+    if (current == null) return;
+    if (shuffled) {
+      _queue = _normalOrder!;
+      _normalOrder = null;
+      _index = _queue.indexWhere((item) => item.uri == current.uri);
+    } else {
+      _shuffle();
+    }
+    notifyListeners();
+  }
+
+  void _shuffle() {
+    _normalOrder = _queue;
+    final remaining = _queue.toList()
+      ..removeAt(_index)
+      ..shuffle();
+    _queue = [_queue[_index], ...remaining];
+    _index = 0;
+  }
+
   final _pending = <Track>[];
   bool _fixedOrder = false;
   int get pendingCount => _pending.length;
@@ -120,6 +171,11 @@ class Playback extends ChangeNotifier {
   Future<void> playPending(int index) async {
     if (loading || _closed) return;
     final song = _pending.removeAt(index);
+    if (_normalOrder case final original?) {
+      if (!original.any((item) => item.uri == song.uri)) {
+        _normalOrder = [...original, song];
+      }
+    }
     // Keep the previous track reachable, and don't replay a promoted song
     // when the automatic list catches up with the manual queue.
     final order = <Track>[
@@ -128,7 +184,9 @@ class Playback extends ChangeNotifier {
       if (_index >= 0)
         ..._queue.skip(_index + 1).where((item) => item.uri != song.uri),
     ];
-    await select(_index + 1, queue: order, fixedOrder: true);
+    _queue = order;
+    _fixedOrder = true;
+    await select(_index + 1);
   }
 
   int _index = -1;
@@ -136,16 +194,18 @@ class Playback extends ChangeNotifier {
   bool _playWhenReady = false;
   bool get starting => loading && _playWhenReady;
   Track? get track => _index < 0 ? null : _queue[_index];
-  bool get hasPrevious => _index > 0;
+  bool get _wrap => _index >= 0 && repeat == LoopMode.all;
+  bool get hasPrevious => _index > 0 || _wrap;
   bool get hasNext =>
-      _index >= 0 && (_pending.isNotEmpty || _index + 1 < _queue.length);
+      _index >= 0 &&
+      (_pending.isNotEmpty || _index + 1 < _queue.length || _wrap);
   Future<void> next() async {
     if (_pending.isNotEmpty) return playPending(0);
-    if (hasNext) await select(_index + 1);
+    if (hasNext) await select((_index + 1) % _queue.length);
   }
 
   Future<void> previous() async {
-    if (hasPrevious) await select(_index - 1);
+    if (hasPrevious) await select((_index - 1) % _queue.length);
   }
 
   void updateQueue(List<Track> visible, {Map<String, Track>? library}) {
@@ -155,7 +215,10 @@ class Playback extends ChangeNotifier {
     for (var i = 0; i < _pending.length; i++) {
       _pending[i] = lookup[_pending[i].uri]!;
     }
-    if (current != null && _fixedOrder) {
+    if (current != null && (_fixedOrder || shuffled)) {
+      if (_normalOrder case final original?) {
+        _normalOrder = [for (final song in original) ?lookup[song.uri]];
+      }
       final prior = _queue
           .take(_index)
           .where((song) => lookup.containsKey(song.uri))
@@ -256,8 +319,9 @@ class Playback extends ChangeNotifier {
     }
     final operation = ++_operation;
     _index = index;
+    if (queue != null && shuffled) _shuffle();
     _playWhenReady = true;
-    final song = _queue[index];
+    final song = _queue[_index];
     loading = true;
     failed = false;
     notifyListeners();
@@ -322,16 +386,18 @@ class Playback extends ChangeNotifier {
     _playWhenReady = false;
     if (_closed || track == null) return;
     if (loading) notifyListeners();
+    final operation = _operation;
     try {
       await audio.pause();
     } catch (_) {
-      _fail();
+      if (operation == _operation) _fail();
     }
   }
 
   Future<void> stop() async {
     _resetListening();
     _operation++;
+    _normalOrder = null;
     _index = -1;
     _playWhenReady = loading = failed = false;
     notifyListeners();

@@ -9,6 +9,7 @@ import '../player.dart';
 import 'filters.dart';
 import 'loading.dart';
 import 'navigation.dart';
+import 'now_playing.dart';
 import 'pixel_art.dart';
 import 'selection.dart';
 import 'song_actions.dart';
@@ -172,21 +173,66 @@ class _HomeState extends State<MyHomePage> {
         );
       }
     }
-    if (mounted) setState(refreshShelves);
+    if (!mounted) return;
+    // Starting a track updates recency, while qualifying changes play counts.
+    // Avoid sorting unrelated shelves or repeating a full library search.
+    final favoritesChanged =
+        action == HistoryAction.favorite ||
+        (action == HistoryAction.started && history.liked(song));
+    final popularChanged = action == HistoryAction.qualified;
+    final resultsChanged = switch (shelf) {
+      Shelf.recent => action == HistoryAction.started,
+      Shelf.favorites => favoritesChanged,
+      Shelf.popular => popularChanged,
+      null => false,
+    };
+    if (!favoritesChanged && !popularChanged && !resultsChanged) return;
+    setState(() {
+      if (favoritesChanged) favorites = history.shelf(Shelf.favorites, byUri);
+      if (popularChanged) popular = history.shelf(Shelf.popular, byUri);
+      if (resultsChanged) updateResults();
+    });
   }
 
   void playFrom(List<Track> list, int index) {
     if (player.loading) return;
     player.select(index, queue: list, fixedOrder: !identical(list, songs));
+    expandPlayer();
   }
 
-  void openQueue() {
-    showModalBottomSheet<void>(
+  void expandPlayer() {
+    FocusScope.of(context).unfocus();
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        pageBuilder: (_, _, _) => NowPlaying(
+          player,
+          history: history,
+          onFavorite: (song) => remember(song, HistoryAction.favorite),
+          openQueue: () => openQueue(expanded: true),
+        ),
+        transitionDuration: const Duration(milliseconds: 260),
+        transitionsBuilder: (_, animation, _, child) => SlideTransition(
+          position: Tween(
+            begin: const Offset(0, 1),
+            end: Offset.zero,
+          ).animate(animation.drive(CurveTween(curve: Curves.easeOutCubic))),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  Future<void> openQueue({bool expanded = false}) async {
+    final selected = await showModalBottomSheet<bool>(
       context: context,
       backgroundColor: plum,
       showDragHandle: true,
       builder: (_) => UpNext(player, history),
     );
+    if (!expanded && mounted && selected == true && player.track != null) {
+      expandPlayer();
+    }
   }
 
   void message(String text, {bool queue = false}) {
@@ -317,6 +363,7 @@ class _HomeState extends State<MyHomePage> {
   @override
   void dispose() {
     MusicLibrary.channel.setMethodCallHandler(null);
+    history.clearArtwork();
     listens.cancel();
     search.dispose();
     lifecycle.dispose();
@@ -660,7 +707,9 @@ class _HomeState extends State<MyHomePage> {
                           constraints: BoxConstraints(
                             maxHeight: box.maxHeight * .45,
                           ),
-                          child: SingleChildScrollView(child: Controls(player)),
+                          child: SingleChildScrollView(
+                            child: Controls(player, expandPlayer),
+                          ),
                         ),
                     ],
                   ),
@@ -674,12 +723,10 @@ class _HomeState extends State<MyHomePage> {
   );
 }
 
-String stamp(int ms) =>
-    '${ms ~/ 60000}:${(ms ~/ 1000 % 60).toString().padLeft(2, '0')}';
-
 class Controls extends StatelessWidget {
-  const Controls(this.player, {super.key});
+  const Controls(this.player, this.expand, {super.key});
   final Playback player;
+  final VoidCallback expand;
 
   @override
   Widget build(BuildContext context) {
@@ -694,11 +741,22 @@ class Controls extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    player.track!.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: lavender),
+                  child: InkWell(
+                    onTap: expand,
+                    child: Row(
+                      children: [
+                        const Icon(Icons.keyboard_arrow_up, color: lavender),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            player.track!.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: lavender),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 IconButton(
@@ -760,45 +818,4 @@ class Controls extends StatelessWidget {
       ),
     );
   }
-}
-
-class Progress extends StatefulWidget {
-  const Progress(this.player, this.length, {super.key});
-  final Playback player;
-  final Duration length;
-  @override
-  State<Progress> createState() => _ProgressState();
-}
-
-class _ProgressState extends State<Progress> {
-  double? dragging;
-
-  @override
-  Widget build(BuildContext context) => StreamBuilder<Duration>(
-    stream: widget.player.audio.positionStream,
-    builder: (context, snapshot) {
-      final end = widget.length.inMilliseconds;
-      final value =
-          dragging ??
-          (snapshot.data?.inMilliseconds ?? 0).clamp(0, end).toDouble();
-      return Row(
-        children: [
-          Text(stamp(value.round())),
-          Expanded(
-            child: Slider(
-              activeColor: lavender,
-              value: value,
-              max: end.toDouble(),
-              onChanged: end == 0 ? null : (v) => setState(() => dragging = v),
-              onChangeEnd: (v) {
-                widget.player.seek(Duration(milliseconds: v.round()));
-                setState(() => dragging = null);
-              },
-            ),
-          ),
-          Text(stamp(end)),
-        ],
-      );
-    },
-  );
 }

@@ -295,7 +295,7 @@ class UpNext extends StatelessWidget {
                         ? null
                         : () {
                             player.playPending(i);
-                            Navigator.pop(context);
+                            Navigator.pop(context, true);
                           },
                     trailing: IconButton(
                       tooltip: 'Remove from queue',

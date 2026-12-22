@@ -1,8 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
 import 'player.dart';
+
+Object? _readJson(String raw) {
+  try {
+    return jsonDecode(raw);
+  } on FormatException {
+    return null;
+  }
+}
 
 enum Shelf {
   favorites('Favorites'),
@@ -27,9 +36,12 @@ class Playlists {
   Future<void> restore() async {
     final raw = await MusicLibrary.channel.invokeMethod<String>('playlists');
     if (raw == null) return;
-    final data = jsonDecode(raw) as Map<String, dynamic>;
+    final data = _readJson(raw);
+    if (data is! Map<String, dynamic>) return;
     for (final item in data.entries) {
-      _lists[item.key] = Set<String>.from(item.value);
+      if (item.value case List uris) {
+        _lists[item.key] = uris.whereType<String>().toSet();
+      }
     }
   }
 
@@ -89,20 +101,25 @@ class ListeningHistory {
   final _entries =
       <String, ({bool favorite, int plays, int last, int qualifiedAt})>{};
   final _covers = <String, Future<Uint8List?>>{};
+  final _waiting = <String, Completer<Uint8List?>>{};
+  int _inFlight = 0;
 
   Future<void> restore() async {
     final data = await MusicLibrary.channel.invokeMapMethod<String, String>(
       'collection',
     );
     for (final item in (data ?? <String, String>{}).entries) {
-      final entry = jsonDecode(item.value);
-      _entries[item.key] = (
-        favorite: entry[0] as bool,
-        plays: entry[1] as int,
-        last: entry[2] as int,
-        // Earlier versions kept just one timestamp for both lists.
-        qualifiedAt: (entry.length > 3 ? entry[3] : entry[2]) as int,
-      );
+      final entry = _readJson(item.value);
+      if (entry case [bool favorite, int plays, int last, ...]) {
+        _entries[item.key] = (
+          favorite: favorite,
+          plays: plays,
+          last: last,
+          qualifiedAt: entry.length > 3 && entry[3] is int
+              ? entry[3] as int
+              : last,
+        );
+      }
     }
   }
 
@@ -110,6 +127,7 @@ class ListeningHistory {
   void forget(String uri) {
     _entries.remove(uri);
     _covers.remove(uri);
+    _waiting.remove(uri)?.complete(null);
   }
 
   Future<void> record(Track song, HistoryAction action) async {
@@ -163,10 +181,49 @@ class ListeningHistory {
   // Store small, encoded thumbnails and misses. Only mounted rows ask for one.
   Future<Uint8List?> artwork(String uri) {
     final cached = _covers.remove(uri);
-    if (_covers.length >= 80) _covers.remove(_covers.keys.first);
-    return _covers[uri] =
-        cached ?? MusicLibrary.channel.invokeMethod<Uint8List>('artwork', uri);
+    if (cached != null) return _covers[uri] = cached;
+    if (_covers.length >= 80) {
+      final oldest = _covers.keys.first;
+      _covers.remove(oldest);
+      _waiting.remove(oldest)?.complete(null);
+    }
+    final request = Completer<Uint8List?>();
+    _covers[uri] = request.future;
+    _waiting[uri] = request;
+    _pumpArtwork();
+    return request.future;
   }
 
-  void clearArtwork() => _covers.clear();
+  // Android reads one thumbnail at a time. Keep one more ready and discard
+  // evicted requests before they can build up in the native executor.
+  void _pumpArtwork() {
+    if (_inFlight >= 2 || _waiting.isEmpty) return;
+    final uri = _waiting.keys.first;
+    final request = _waiting.remove(uri)!;
+    _inFlight++;
+    unawaited(_loadArtwork(uri, request));
+  }
+
+  Future<void> _loadArtwork(String uri, Completer<Uint8List?> request) async {
+    try {
+      request.complete(
+        await MusicLibrary.channel.invokeMethod<Uint8List>('artwork', uri),
+      );
+    } on PlatformException {
+      request.complete(null);
+    } on MissingPluginException {
+      request.complete(null);
+    } finally {
+      _inFlight--;
+      _pumpArtwork();
+    }
+  }
+
+  void clearArtwork() {
+    _covers.clear();
+    for (final request in _waiting.values) {
+      request.complete(null);
+    }
+    _waiting.clear();
+  }
 }
