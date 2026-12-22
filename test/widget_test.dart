@@ -221,6 +221,57 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> openSongs(WidgetTester tester) async {
+    await tester.tap(find.text('All Songs'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'bottom tabs keep the same queue and never rescan on navigation',
+    (tester) async {
+      var scans = 0;
+      await showHome(tester, (_) async {
+        scans++;
+        return [
+          ...songs,
+          {...songs.first, 'title': 'Moon', 'uri': 'content://second'},
+        ];
+      });
+      expect(find.text('Your playlists'), findsOneWidget);
+      expect(find.text('Moon'), findsNothing);
+      expect(find.byTooltip('Refresh library'), findsNothing);
+      expect(
+        tester.getCenter(find.text('Home')).dx,
+        lessThan(tester.getCenter(find.text('All Songs')).dx),
+      );
+      expect(
+        tester.getCenter(find.text('Downloads')).dx,
+        greaterThan(tester.getCenter(find.text('All Songs')).dx),
+      );
+      await openSongs(tester);
+      expect(find.text('Your playlists'), findsNothing);
+      expect(find.text('Moon'), findsOneWidget);
+      await tester.tap(find.text('Sunset'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Downloads'));
+      await tester.pumpAndSettle();
+      expect(find.text('Coming soon'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byTooltip('Search'), findsNothing);
+      expect(audio.playing, isTrue);
+      await tester.tap(find.byTooltip('Next'));
+      await tester.pumpAndSettle();
+      expect(audio.source.toString(), 'content://second');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Your playlists'), findsOneWidget);
+      expect(find.byTooltip('Pause'), findsOneWidget);
+      expect(scans, 1);
+      await audio.pause();
+      await tester.pump();
+    },
+  );
+
   testWidgets('Most played preserves old counts and skips never break ties', (
     tester,
   ) async {
@@ -417,6 +468,7 @@ void main() {
     tester,
   ) async {
     await showHome(tester, (_) async => songs);
+    await openSongs(tester);
     await tester.tap(find.byTooltip('Add to favorites'));
     await tester.pumpAndSettle();
     expect(audio.playing, isFalse);
@@ -443,6 +495,7 @@ void main() {
       ],
       size: const Size(320, 568),
     );
+    await openSongs(tester);
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Add to favorites'), findsOneWidget);
@@ -509,6 +562,7 @@ void main() {
     }
 
     await showHome(tester, load);
+    await openSongs(tester);
     expect(find.text('1 of 6 tracks'), findsOneWidget);
     await tester.ensureVisible(find.byTooltip('Library filters'));
     await tester.tap(find.byTooltip('Library filters'));
@@ -523,6 +577,7 @@ void main() {
     expect(find.text('3 of 6 tracks'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await showHome(tester, load);
+    await openSongs(tester);
     expect(find.text('Jingle'), findsWidgets);
     expect(find.text('recording'), findsOneWidget);
     expect(find.text('alert'), findsNothing);
@@ -536,6 +591,7 @@ void main() {
       (i) => {...songs.first, 'uri': 'content://test/$i', 'title': 'Song $i'},
     );
     await showHome(tester, (_) async => [...tracks, tracks.first]);
+    await openSongs(tester);
     expect(find.text('5000 of 5000 tracks'), findsOneWidget);
     expect(
       find.byTooltip('Add to favorites').evaluate().length,
@@ -547,6 +603,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('5000 of 5000 tracks'), findsOneWidget);
     }
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -1100));
+    await tester.pumpAndSettle();
+    final offset = tester
+        .state<ScrollableState>(find.byType(Scrollable))
+        .position
+        .pixels;
+    expect(offset, greaterThan(0));
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    await openSongs(tester);
+    expect(
+      tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels,
+      offset,
+    );
   });
 
   testWidgets('queue follows visible tracks and handles edits and removal', (
@@ -558,6 +628,7 @@ void main() {
       {...songs.first, 'uri': 'content://second', 'title': 'Moon'},
     ];
     await showHome(tester, (_) async => tracks);
+    await openSongs(tester);
     await tester.tap(find.text('Sunset').first);
     await tester.pumpAndSettle();
     audio.states.add(PlayerState(true, ProcessingState.completed));

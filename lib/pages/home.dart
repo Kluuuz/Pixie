@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 import '../collection.dart';
 import '../player.dart';
 import 'filters.dart';
+import 'navigation.dart';
 import 'pixel_art.dart';
 import 'selection.dart';
 
@@ -34,6 +35,7 @@ class _HomeState extends State<MyHomePage> {
   List<Track> results = [];
   List<String>? queueOrder;
   Shelf? shelf;
+  PixieTab tab = PixieTab.home;
   bool searching = false;
   bool get browsing => searching || shelf != null;
   bool initialized = false;
@@ -139,8 +141,9 @@ class _HomeState extends State<MyHomePage> {
               .toList();
   }
 
-  void browse({Shelf? section, bool find = false}) {
+  void browse({Shelf? section, bool find = false, PixieTab? destination}) {
     setState(() {
+      if (destination != null) tab = destination;
       search.clear();
       searching = find;
       shelf = section;
@@ -203,6 +206,7 @@ class _HomeState extends State<MyHomePage> {
   }
 
   Widget libraryView() {
+    if (tab == PixieTab.downloads) return const DownloadsPlaceholder();
     if (busy && songs.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -258,23 +262,25 @@ class _HomeState extends State<MyHomePage> {
         ),
       );
     }
+    if (tab == PixieTab.home && !browsing) {
+      return SingleChildScrollView(
+        key: const PageStorageKey(PixieTab.home),
+        padding: const EdgeInsets.only(bottom: 18),
+        child: SelectionHeader(
+          history: history,
+          featured: popular.firstOrNull ?? songs.first,
+          hasHistory: popular.isNotEmpty,
+          favorites: favorites,
+          onOpen: (section) => browse(section: section),
+          onPlay: (song) => playFrom(songs, songs.indexOf(song)),
+          onFavorite: (song) => playFrom(favorites, favorites.indexOf(song)),
+        ),
+      );
+    }
     return CustomScrollView(
-      key: ValueKey((searching, shelf)),
+      key: PageStorageKey((tab, searching, shelf)),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
-        if (!browsing)
-          SliverToBoxAdapter(
-            child: SelectionHeader(
-              history: history,
-              featured: popular.firstOrNull ?? songs.first,
-              hasHistory: popular.isNotEmpty,
-              favorites: favorites,
-              onOpen: (section) => browse(section: section),
-              onPlay: (song) => playFrom(songs, songs.indexOf(song)),
-              onFavorite: (song) =>
-                  playFrom(favorites, favorites.indexOf(song)),
-            ),
-          ),
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(18, 16, 6, 6),
@@ -382,9 +388,14 @@ class _HomeState extends State<MyHomePage> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !browsing,
+    canPop: !browsing && tab == PixieTab.home,
     onPopInvokedWithResult: (popped, _) {
-      if (!popped) browse(section: searching ? shelf : null);
+      if (popped) return;
+      if (browsing) {
+        browse(section: searching ? shelf : null);
+      } else {
+        browse(destination: PixieTab.home);
+      }
     },
     child: DecoratedBox(
       decoration: const BoxDecoration(gradient: sky),
@@ -393,6 +404,10 @@ class _HomeState extends State<MyHomePage> {
           constraints: const BoxConstraints(maxWidth: 640),
           child: Scaffold(
             backgroundColor: Colors.transparent,
+            bottomNavigationBar: PixieNavigation(
+              current: tab,
+              onSelect: (destination) => browse(destination: destination),
+            ),
             appBar: AppBar(
               backgroundColor: Colors.transparent,
               surfaceTintColor: Colors.transparent,
@@ -440,7 +455,9 @@ class _HomeState extends State<MyHomePage> {
                       setState(updateResults);
                     },
                   )
-                else if (songs.isNotEmpty && problem == null)
+                else if (tab != PixieTab.downloads &&
+                    songs.isNotEmpty &&
+                    problem == null)
                   Padding(
                     padding: const EdgeInsets.only(right: 12),
                     child: IconButton.filled(
@@ -457,6 +474,7 @@ class _HomeState extends State<MyHomePage> {
               ],
             ),
             body: SafeArea(
+              bottom: false,
               child: ListenableBuilder(
                 listenable: player,
                 builder: (context, _) => LayoutBuilder(

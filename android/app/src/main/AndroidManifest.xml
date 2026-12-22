@@ -9,8 +9,8 @@
     <application
         android:label="Pixie"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_pixie"
-        android:roundIcon="@mipmap/ic_pixie">
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher">
         <service
             android:name="com.ryanheise.audioservice.AudioService"
             android:exported="true"
