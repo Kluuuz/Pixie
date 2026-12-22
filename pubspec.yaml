@@ -22,6 +22,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/branding/pixie.png
+    - assets/branding/create_playlist.png
+    - assets/icons/song_more.png
   fonts:
     - family: PixelatedElegance
       fonts:

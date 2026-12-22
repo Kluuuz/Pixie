@@ -1,4 +1,0 @@
-<resources>
-    <item type="mipmap" name="ic_pixie">@mipmap/ic_launcher</item>
-    <color name="pixie_background">#C39AF2</color>
-</resources>

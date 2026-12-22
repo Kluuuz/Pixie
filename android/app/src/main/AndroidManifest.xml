@@ -6,11 +6,13 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
     <application
         android:label="Pixie"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_pixie"
-        android:roundIcon="@mipmap/ic_pixie">
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher">
         <service
             android:name="com.ryanheise.audioservice.AudioService"
             android:exported="true"
