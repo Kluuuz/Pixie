@@ -90,32 +90,3 @@ class PixieNavigation extends StatelessWidget {
     );
   }
 }
-
-class DownloadsPlaceholder extends StatelessWidget {
-  const DownloadsPlaceholder({super.key});
-
-  @override
-  Widget build(BuildContext context) => const Center(
-    child: SingleChildScrollView(
-      padding: EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          PixelIcon('download', size: 48, color: rose, shadow: true),
-          SizedBox(height: 22),
-          Text(
-            'Coming soon',
-            style: TextStyle(fontSize: 22),
-            textAlign: TextAlign.center,
-          ),
-          SizedBox(height: 12),
-          Text(
-            'MP3 downloads and YouTube to MP3',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: lavender, height: 1.5),
-          ),
-        ],
-      ),
-    ),
-  );
-}

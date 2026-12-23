@@ -24,6 +24,8 @@ import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceActivity() {
+    private val mp3 = lazy { Mp3Files(applicationContext) }
+    private var writeRequest: MethodChannel.Result? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val files by lazy { SongFiles(this, worker) }
     private val covers = Executors.newSingleThreadExecutor()
@@ -59,6 +61,17 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pixie/mp3").setMethodCallHandler { call, result ->
+            if (call.method != "prepare") {
+                mp3.value.handle(call, result)
+            } else if (Build.VERSION.SDK_INT >= 29 ||
+                checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+                result.success(true)
+            } else {
+                writeRequest = result
+                requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 6175)
+            }
+        }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pixie/music")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -161,6 +174,11 @@ class MainActivity : AudioServiceActivity() {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 6175) {
+            writeRequest?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            writeRequest = null
+            return
+        }
         if (requestCode == SongFiles.WRITE) {
             files.permissionResult(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
             return
@@ -298,6 +316,7 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun onDestroy() {
+        if (mp3.isInitialized()) mp3.value.close()
         // Finish the bounded outstanding requests for a retained audio engine.
         covers.shutdown()
         contentResolver.unregisterContentObserver(observer)
