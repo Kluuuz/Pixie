@@ -37,4 +37,22 @@ The host output meter reported zero samples below 0.0001 across 2,155 samples ov
 
 ## Remaining physical checks
 
-No phone was connected. Compare the same phone and library across builds, recording model, Android version, song count, startup, refresh, scrolling frame times, memory and battery over prolonged playback. Check actual sound, removable storage, headset disconnection, Bluetooth, interruptions, secured lock-screen controls and notification reopening in airplane mode. Repeat after signing the distribution build.
+The emulator runs above had no phone connected. Physical scrolling measurements are recorded below. The phone still needs startup, refresh, and prolonged playback comparisons. Check actual sound, removable storage, headset disconnection, Bluetooth, interruptions, secured lock-screen controls and notification reopening in airplane mode. Repeat after signing the distribution build.
+
+## Itel A70 scrolling · 2026-12-23
+
+Measured the Itel A70 (A665L) on Android 13 at 720 × 1612 and 60 Hz. All Songs showed 38 of 47 tracks with the user's filters. The installed APK matched the workspace release. Three automated 750 ms drags on that release showed presentation gaps of roughly 100–150 ms on the Flutter SurfaceView.
+
+Compared ARM64 profile builds from the same app code using Impeller OpenGLES and Skia. For each trial, ADB swiped 610 physical pixels in each direction at 750 ms per drag or 160 ms per fling. The cold trial also opened All Songs. Flutter's UI `Frame` slices and raster `GPURasterizer::Draw` slices were measured separately. The 60 Hz frame budget was 16.67 ms.
+
+| Trial | Impeller UI p95 | Impeller raster median / p95 | Skia raster median / p95 |
+| --- | ---: | ---: | ---: |
+| First drags, paused | 101.17 ms | 155.71 / 167.39 ms (17 frames) | 92.28 / 177.65 ms (32 frames) |
+| Repeat drags, paused | 8.27 ms | 155.27 / 165.01 ms (15 frames) | Incomplete capture |
+| Flings, paused | 31.10 ms | 153.09 / 155.00 ms (8 frames) | 85.71 / 114.31 ms (15 frames) |
+| Repeat drags, playing | 11.74 ms | 158.27 / 163.30 ms (15 frames) | 85.56 / 101.74 ms (29 frames) |
+| Flings, playing | 30.94 ms | 151.95 / 159.58 ms (8 frames) | 80.31 / 83.82 ms (17 frames) |
+
+Every captured raster frame in these trials exceeded budget. During the Impeller repeat drags with playback paused, the median layer-tree paint took 0.14 ms and the median GLES command encoding took 115.90 ms. This puts the sustained delay in rendering on this phone. The first opening and fast flings also produced UI spikes. Thumbnail reads and the library's mix of embedded versus fallback art were not measured, so their contribution remains open. One post-test profile PSS snapshot per renderer was 148,026 KiB for Impeller and 122,675 KiB for Skia.
+
+These were short automated gestures on one phone and one library. The alternate build was a profiling experiment, and the original release was reinstalled in place and verified by SHA-256. The temporary profile manifest change was reverted. Next, compare shared rasterized fallback art with the existing vector scenes on the A70, confirm the result with finger scrolling, and check another Android device before considering a renderer change for distribution.

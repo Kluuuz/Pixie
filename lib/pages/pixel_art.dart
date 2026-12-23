@@ -305,6 +305,7 @@ class PixelIcon extends StatelessWidget {
 
 class _PixelPainter extends CustomPainter {
   const _PixelPainter(this.name, this.color, this.shadow);
+  static final _paths = <String, Path>{};
   final String name;
   final Color color;
   final bool shadow;
@@ -313,24 +314,34 @@ class _PixelPainter extends CustomPainter {
     final rows = _patterns[name]!;
     final unit = size.width / rows.first.length;
     final paint = Paint()..isAntiAlias = false;
-    for (final offset in [if (shadow) 1, 0]) {
-      paint.color = offset == 0 ? color : plum;
+    final path = _paths.putIfAbsent(name, () {
+      final shape = Path();
+      final runs = RegExp('1+');
       for (var y = 0; y < rows.length; y++) {
-        for (var x = 0; x < rows[y].length; x++) {
-          if (rows[y][x] == '1') {
-            canvas.drawRect(
-              Rect.fromLTWH(
-                (x + offset * .6) * unit,
-                (y + offset) * unit + (size.height - rows.length * unit) / 2,
-                unit,
-                unit,
-              ),
-              paint,
-            );
-          }
+        for (final run in runs.allMatches(rows[y])) {
+          shape.addRect(
+            Rect.fromLTRB(
+              run.start.toDouble(),
+              y.toDouble(),
+              run.end.toDouble(),
+              y + 1.0,
+            ),
+          );
         }
       }
+      return shape;
+    });
+    canvas.save();
+    canvas.translate(0, (size.height - rows.length * unit) / 2);
+    canvas.scale(unit);
+    if (shadow) {
+      canvas.save();
+      canvas.translate(.6, 1);
+      canvas.drawPath(path, paint..color = plum);
+      canvas.restore();
     }
+    canvas.drawPath(path, paint..color = color);
+    canvas.restore();
   }
 
   @override
@@ -342,8 +353,9 @@ class _PixelPainter extends CustomPainter {
 class _LandscapePainter extends CustomPainter {
   const _LandscapePainter(this.scene);
   final int scene;
-  // Reuse the three original vector scenes across rows and screen sizes.
-  static final _pictures = <int, ui.Picture>{};
+  // Three native-size pixel scenes use about 37 KiB of RGBA data.
+  static final _images = <int, ui.Image>{};
+  static final _paint = Paint()..filterQuality = FilterQuality.none;
   static const palettes = [
     [
       0xff321366,
@@ -375,15 +387,22 @@ class _LandscapePainter extends CustomPainter {
   ];
   @override
   void paint(Canvas canvas, Size size) {
-    final picture = _pictures.putIfAbsent(scene, () {
+    final image = _images.putIfAbsent(scene, () {
       final recorder = ui.PictureRecorder();
       _drawScene(Canvas(recorder));
-      return recorder.endRecording();
+      final picture = recorder.endRecording();
+      try {
+        return picture.toImageSync(56, 56);
+      } finally {
+        picture.dispose();
+      }
     });
-    canvas.save();
-    canvas.scale(size.width / 56, size.height / 56);
-    canvas.drawPicture(picture);
-    canvas.restore();
+    canvas.drawImageRect(
+      image,
+      const Rect.fromLTWH(0, 0, 56, 56),
+      Offset.zero & size,
+      _paint,
+    );
   }
 
   void _drawScene(Canvas canvas) {
