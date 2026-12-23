@@ -25,8 +25,39 @@ enum Shelf {
 enum HistoryAction { favorite, started, qualified }
 
 class Playlists {
-  final _lists = <String, Set<String>>{};
+  final _images = <String, String>{};
+  final _decoded = <String, Uint8List>{};
+  Uint8List? cover(String name) {
+    final encoded = _images[name];
+    if (encoded == null) return null;
+    try {
+      return _decoded.putIfAbsent(name, () => base64Decode(encoded));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<void> setCover(String name, Uint8List? bytes) async {
+    if (!_lists.containsKey(name)) return;
+    final previous = _images.remove(name);
+    _decoded.remove(name);
+    if (bytes != null) _images[name] = base64Encode(bytes);
+    try {
+      await _save();
+    } catch (_) {
+      _decoded.remove(name);
+      if (previous == null) {
+        _images.remove(name);
+      } else {
+        _images[name] = previous;
+      }
+      rethrow;
+    }
+  }
+
+  var _lists = <String, Set<String>>{};
   Iterable<String> get names => _lists.keys;
+  int count(String name) => _lists[name]?.length ?? 0;
   bool contains(String name, Track song) =>
       _lists[name]?.contains(song.uri) ?? false;
   List<Track> tracks(String name, Map<String, Track> library) => [
@@ -39,7 +70,10 @@ class Playlists {
     final data = _readJson(raw);
     if (data is! Map<String, dynamic>) return;
     for (final item in data.entries) {
-      if (item.value case List uris) {
+      if (item.value case {'cover': String image, 'tracks': List uris}) {
+        _images[item.key] = image;
+        _lists[item.key] = uris.whereType<String>().toSet();
+      } else if (item.value case List uris) {
         _lists[item.key] = uris.whereType<String>().toSet();
       }
     }
@@ -48,7 +82,10 @@ class Playlists {
   Future<void> _save() => MusicLibrary.channel.invokeMethod<void>(
     'savePlaylists',
     jsonEncode({
-      for (final item in _lists.entries) item.key: item.value.toList(),
+      for (final item in _lists.entries)
+        item.key: _images.containsKey(item.key)
+            ? {'cover': _images[item.key], 'tracks': item.value.toList()}
+            : item.value.toList(),
     }),
   );
 
@@ -61,6 +98,64 @@ class Playlists {
       _lists.remove(name);
       rethrow;
     }
+  }
+
+  Future<void> _replace(Map<String, Set<String>> next) async {
+    final original = _lists;
+    _lists = next;
+    try {
+      await _save();
+    } catch (_) {
+      _lists = original;
+      rethrow;
+    }
+  }
+
+  Future<void> rename(String name, String replacement) async {
+    if (name == replacement || !_lists.containsKey(name)) return;
+    if (_lists.containsKey(replacement)) {
+      throw ArgumentError('Playlist already exists');
+    }
+    final image = _images[name];
+    if (image != null) _images[replacement] = image;
+    try {
+      await _replace({
+        for (final item in _lists.entries)
+          (item.key == name ? replacement : item.key): item.value,
+      });
+      _images.remove(name);
+      _decoded.remove(name);
+    } catch (_) {
+      _images.remove(replacement);
+      _decoded.remove(replacement);
+      rethrow;
+    }
+  }
+
+  Future<void> delete(String name) async {
+    await _replace({..._lists}..remove(name));
+    _images.remove(name);
+    _decoded.remove(name);
+  }
+
+  Future<void> reorder(
+    String name,
+    List<Track> visible,
+    int from,
+    int to,
+  ) async {
+    final original = _lists[name];
+    if (original == null || from == to) return;
+    final order = visible.map((song) => song.uri).toList();
+    final shown = order.toSet();
+    if (!original.containsAll(shown)) return;
+    order.insert(to, order.removeAt(from));
+    // Keep hidden or temporarily unavailable tracks in their saved slots.
+    var index = 0;
+    final reordered = <String>{
+      for (final uri in original) shown.contains(uri) ? order[index++] : uri,
+    };
+    await _replace({..._lists, name: reordered});
   }
 
   Future<void> add(String name, Track song) async {

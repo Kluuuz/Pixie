@@ -1,4 +1,6 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -19,6 +21,23 @@ class Cover extends StatelessWidget {
   final ListeningHistory history;
   final Track song;
   final double size;
+
+  Future<Uint8List?> _thumbnail(BuildContext context) {
+    if (!Scrollable.recommendDeferredLoadingForContext(context)) {
+      return history.artwork(song.uri);
+    }
+    return _afterFling(context);
+  }
+
+  // Avoid queuing native thumbnail reads for rows that fly past.
+  Future<Uint8List?> _afterFling(BuildContext context) async {
+    do {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!context.mounted) return null;
+    } while (Scrollable.recommendDeferredLoadingForContext(context));
+    return history.artwork(song.uri);
+  }
+
   @override
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(size * .22),
@@ -26,7 +45,7 @@ class Cover extends StatelessWidget {
       dimension: size,
       child: FutureBuilder(
         key: ValueKey(song.uri),
-        future: history.artwork(song.uri),
+        future: _thumbnail(context),
         builder: (context, snapshot) {
           final fallback = Landscape(
             song.title.codeUnits.fold<int>(0, (a, b) => a + b) % 3,
@@ -60,6 +79,16 @@ class Landscape extends StatelessWidget {
 }
 
 const _patterns = {
+  'grip': [
+    '01100110',
+    '01100110',
+    '00000000',
+    '01100110',
+    '01100110',
+    '00000000',
+    '01100110',
+    '01100110',
+  ],
   'down': [
     '11000000011',
     '11100000111',
@@ -276,6 +305,7 @@ class PixelIcon extends StatelessWidget {
 
 class _PixelPainter extends CustomPainter {
   const _PixelPainter(this.name, this.color, this.shadow);
+  static final _paths = <String, Path>{};
   final String name;
   final Color color;
   final bool shadow;
@@ -284,24 +314,34 @@ class _PixelPainter extends CustomPainter {
     final rows = _patterns[name]!;
     final unit = size.width / rows.first.length;
     final paint = Paint()..isAntiAlias = false;
-    for (final offset in [if (shadow) 1, 0]) {
-      paint.color = offset == 0 ? color : plum;
+    final path = _paths.putIfAbsent(name, () {
+      final shape = Path();
+      final runs = RegExp('1+');
       for (var y = 0; y < rows.length; y++) {
-        for (var x = 0; x < rows[y].length; x++) {
-          if (rows[y][x] == '1') {
-            canvas.drawRect(
-              Rect.fromLTWH(
-                (x + offset * .6) * unit,
-                (y + offset) * unit + (size.height - rows.length * unit) / 2,
-                unit,
-                unit,
-              ),
-              paint,
-            );
-          }
+        for (final run in runs.allMatches(rows[y])) {
+          shape.addRect(
+            Rect.fromLTRB(
+              run.start.toDouble(),
+              y.toDouble(),
+              run.end.toDouble(),
+              y + 1.0,
+            ),
+          );
         }
       }
+      return shape;
+    });
+    canvas.save();
+    canvas.translate(0, (size.height - rows.length * unit) / 2);
+    canvas.scale(unit);
+    if (shadow) {
+      canvas.save();
+      canvas.translate(.6, 1);
+      canvas.drawPath(path, paint..color = plum);
+      canvas.restore();
     }
+    canvas.drawPath(path, paint..color = color);
+    canvas.restore();
   }
 
   @override
@@ -313,6 +353,9 @@ class _PixelPainter extends CustomPainter {
 class _LandscapePainter extends CustomPainter {
   const _LandscapePainter(this.scene);
   final int scene;
+  // Three native-size pixel scenes use about 37 KiB of RGBA data.
+  static final _images = <int, ui.Image>{};
+  static final _paint = Paint()..filterQuality = FilterQuality.none;
   static const palettes = [
     [
       0xff321366,
@@ -344,7 +387,25 @@ class _LandscapePainter extends CustomPainter {
   ];
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.scale(size.width / 56, size.height / 56);
+    final image = _images.putIfAbsent(scene, () {
+      final recorder = ui.PictureRecorder();
+      _drawScene(Canvas(recorder));
+      final picture = recorder.endRecording();
+      try {
+        return picture.toImageSync(56, 56);
+      } finally {
+        picture.dispose();
+      }
+    });
+    canvas.drawImageRect(
+      image,
+      const Rect.fromLTWH(0, 0, 56, 56),
+      Offset.zero & size,
+      _paint,
+    );
+  }
+
+  void _drawScene(Canvas canvas) {
     final colors = palettes[scene];
     final p = Paint()..isAntiAlias = false;
     final random = math.Random(87 + scene);

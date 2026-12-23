@@ -11,6 +11,67 @@ import 'pixel_art.dart';
 const _ink = Color(0xff3b087e);
 const _violet = Color(0xff985aff);
 
+class _SleepTimer extends StatelessWidget {
+  const _SleepTimer(this.player);
+  final Playback player;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: 'Sleep timer',
+    icon: Icon(
+      Icons.bedtime_outlined,
+      color: player.sleepUntil == null ? Colors.white : rose,
+    ),
+    onPressed: () async {
+      final minutes = await showModalBottomSheet<int>(
+        context: context,
+        showDragHandle: true,
+        useSafeArea: true,
+        builder: (context) => ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              title: const Text('Sleep timer'),
+              subtitle: Text(
+                player.sleepUntil == null
+                    ? 'Pause playback after…'
+                    : 'Pauses at ${TimeOfDay.fromDateTime(player.sleepUntil!).format(context)}',
+                style: const TextStyle(color: lavender),
+              ),
+            ),
+            for (final m in [5, 10, 15, 30, 45, 60, 90])
+              ListTile(
+                leading: const Icon(Icons.timer_outlined, color: lavender),
+                title: Text('$m minutes'),
+                onTap: () => Navigator.pop(context, m),
+              ),
+            if (player.sleepUntil != null)
+              ListTile(
+                title: const Text(
+                  'Cancel timer',
+                  style: TextStyle(color: rose),
+                ),
+                onTap: () => Navigator.pop(context, 0),
+              ),
+          ],
+        ),
+      );
+      if (context.mounted && minutes != null) {
+        player.setSleepTimer(minutes == 0 ? null : Duration(minutes: minutes));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              minutes == 0
+                  ? 'Sleep timer canceled'
+                  : 'Playback will pause in $minutes minutes',
+            ),
+          ),
+        );
+      }
+    },
+  );
+}
+
 class NowPlaying extends StatelessWidget {
   const NowPlaying(
     this.player, {
@@ -114,6 +175,7 @@ class NowPlaying extends StatelessWidget {
                                         ),
                                       ),
                                     ),
+                                    _SleepTimer(player),
                                     IconButton(
                                       tooltip: 'Queue',
                                       onPressed: openQueue,
@@ -583,8 +645,8 @@ class _ProgressState extends State<Progress> {
           .clamp(0, end)
           .toDouble();
       final slider = Slider(
-        activeColor: widget.expanded ? rose : lavender,
-        inactiveColor: widget.expanded ? const Color(0xff8965bc) : null,
+        activeColor: rose,
+        inactiveColor: const Color(0xff8965bc),
         value: value,
         max: end.toDouble(),
         onChanged: end == 0 ? null : (v) => setState(() => dragging = v),
@@ -621,12 +683,26 @@ class _ProgressState extends State<Progress> {
           ],
         );
       }
-      return Row(
-        children: [
-          Text(stamp(value.round())),
-          Expanded(child: slider),
-          Text(stamp(end)),
-        ],
+      return DefaultTextStyle.merge(
+        style: const TextStyle(fontSize: 11, color: lavender),
+        child: Row(
+          children: [
+            Text(stamp(value.round())),
+            Expanded(
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 4,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 5,
+                  ),
+                ),
+                child: SizedBox(height: 36, child: slider),
+              ),
+            ),
+            Text(stamp(end)),
+          ],
+        ),
       );
     },
   );

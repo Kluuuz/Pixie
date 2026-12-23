@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:audio_service/audio_service.dart' show AudioService;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
@@ -8,6 +10,7 @@ import '../collection.dart';
 import '../player.dart';
 import 'filters.dart';
 import 'loading.dart';
+import 'library_tools.dart';
 import 'navigation.dart';
 import 'now_playing.dart';
 import 'pixel_art.dart';
@@ -15,8 +18,9 @@ import 'selection.dart';
 import 'song_actions.dart';
 
 class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.player});
+  const MyHomePage({super.key, required this.player, this.notificationClicks});
   final Playback player;
+  final Stream<bool>? notificationClicks;
 
   @override
   State<MyHomePage> createState() => _HomeState();
@@ -32,6 +36,8 @@ class _HomeState extends State<MyHomePage> {
   final history = ListeningHistory();
   final search = TextEditingController();
   late final StreamSubscription<ListenEvent> listens;
+  late final StreamSubscription<bool> notificationClicks;
+  static const _playerRoute = '/now-playing';
   Map<String, Track> byUri = {};
   List<Track> favorites = [];
   List<Track> popular = [];
@@ -40,18 +46,47 @@ class _HomeState extends State<MyHomePage> {
   String? playlist;
   Shelf? shelf;
   PixieTab tab = PixieTab.home;
+  SongSort? sort;
+  bool descending = false;
+  SongGroup? group;
+  List<Track> ordered = [];
+  Map<String, String>? session;
   bool searching = false;
-  bool get browsing => searching || shelf != null || playlist != null;
+  bool get browsing =>
+      group != null || searching || shelf != null || playlist != null;
   bool initialized = false;
   bool firstLoad = true;
   bool dirty = false;
   String? problem;
   bool busy = false;
   bool returning = false;
+  final selectedUri = ValueNotifier<String?>(null);
+
+  void syncSelection() => selectedUri.value = player.track?.uri;
 
   @override
   void initState() {
     super.initState();
+    syncSelection();
+    player.addListener(syncSelection);
+    notificationClicks =
+        (widget.notificationClicks ?? AudioService.notificationClicked).listen((
+          clicked,
+        ) {
+          if (!clicked || !mounted || player.track == null) return;
+          // A tap can arrive while Android is bringing the activity back.
+          // Resolve the current track and route after the next frame.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || player.track == null) return;
+            var expanded = false;
+            Navigator.of(context).popUntil((route) {
+              expanded = route.settings.name == _playerRoute;
+              return expanded || route.isFirst;
+            });
+            if (!expanded) expandPlayer();
+          });
+          WidgetsBinding.instance.ensureVisualUpdate();
+        });
     listens = player.listens.listen(
       (event) => remember(
         event.song,
@@ -66,6 +101,7 @@ class _HomeState extends State<MyHomePage> {
       }
     });
     lifecycle = AppLifecycleListener(
+      onPause: player.checkpoint,
       onResume: () {
         if (returning || dirty) {
           returning = false;
@@ -76,7 +112,7 @@ class _HomeState extends State<MyHomePage> {
     load();
   }
 
-  Future<void> load({bool request = false}) async {
+  Future<void> load({bool request = false, bool rescan = false}) async {
     if (busy) return;
     dirty = false;
     setState(() => busy = true);
@@ -85,15 +121,42 @@ class _HomeState extends State<MyHomePage> {
         filters = await library.preferences();
         await history.restore();
         await playlists.restore();
+        session = await MusicLibrary.channel.invokeMapMethod<String, String>(
+          'session',
+        );
+        sort = SongSort.values
+            .where((s) => s.name == session?['sort'])
+            .firstOrNull;
+        descending = session?['descending'] == 'true';
         initialized = true;
       }
       if (!mounted) return;
-      final rows = await library.load(request: request);
+      final rows = await library.load(request: request, rescan: rescan);
       if (!mounted) return;
       history.clearArtwork();
-      all = rows;
-      applyFilters();
+      final previous = byUri;
+      // Track records compare all metadata, and listEquals also checks order.
+      // Artwork can change independently, so still invalidate it above.
+      final changed = firstLoad || problem != null || !listEquals(all, rows);
+      if (changed) {
+        all = rows;
+        applyFilters();
+      }
+      if (session != null && songs.isNotEmpty) {
+        player.restoreSession(session!, byUri);
+        session = null;
+      }
       problem = null;
+      if (rescan) {
+        final added = changed
+            ? songs.where((song) => !previous.containsKey(song.uri)).length
+            : 0;
+        message(
+          added == 0
+              ? 'No new songs found'
+              : 'Found $added new ${added == 1 ? "song" : "songs"}',
+        );
+      }
     } on PlatformException catch (e) {
       problem = e.code;
     } on MissingPluginException {
@@ -116,6 +179,7 @@ class _HomeState extends State<MyHomePage> {
 
   void applyFilters() {
     songs = all.where(filters.allows).toList(growable: false);
+    ordered = sortedSongs(songs, sort, descending);
     byUri = {for (final song in songs) song.uri: song};
     refreshShelves();
     player.updateQueue(songs, library: byUri);
@@ -127,10 +191,34 @@ class _HomeState extends State<MyHomePage> {
     updateResults();
   }
 
+  Future<void> viewGroup(GroupBy type) async {
+    final selected = await pickGroup(context, type, songs);
+    if (mounted && selected != null) browse(selectedGroup: selected);
+  }
+
+  void sortSongs(SongSort field, bool reverse) {
+    setState(() {
+      sort = field;
+      descending = reverse;
+      ordered = sortedSongs(songs, sort, descending);
+      updateResults();
+    });
+    unawaited(
+      saveSession({'sort': field.name, 'descending': reverse.toString()}),
+    );
+  }
+
   void updateResults() {
     final current = shelf;
     final source = switch (current) {
-      null => playlist == null ? songs : playlists.tracks(playlist!, byUri),
+      null when group != null =>
+        ordered.where((song) => group!.type.group(song) == group).toList(),
+      null =>
+        playlist != null
+            ? playlists.tracks(playlist!, byUri)
+            : tab == PixieTab.songs
+            ? ordered
+            : songs,
       Shelf.popular => popular,
       Shelf.favorites => favorites,
       Shelf.recent => history.shelf(Shelf.recent, byUri),
@@ -149,6 +237,7 @@ class _HomeState extends State<MyHomePage> {
 
   void browse({
     Shelf? section,
+    SongGroup? selectedGroup,
     String? named,
     bool find = false,
     PixieTab? destination,
@@ -158,6 +247,7 @@ class _HomeState extends State<MyHomePage> {
       search.clear();
       searching = find;
       shelf = section;
+      group = selectedGroup;
       playlist = named;
       updateResults();
     });
@@ -205,6 +295,7 @@ class _HomeState extends State<MyHomePage> {
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     Navigator.of(context).push(
       PageRouteBuilder<void>(
+        settings: const RouteSettings(name: _playerRoute),
         pageBuilder: (_, _, _) => NowPlaying(
           player,
           history: history,
@@ -226,6 +317,11 @@ class _HomeState extends State<MyHomePage> {
   Future<void> openQueue({bool expanded = false}) async {
     final selected = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * .78,
+      ),
       backgroundColor: plum,
       showDragHandle: true,
       builder: (_) => UpNext(player, history),
@@ -264,11 +360,116 @@ class _HomeState extends State<MyHomePage> {
     }
   }
 
+  PlaylistOptions playlistMenu(String name) => PlaylistOptions(name, (
+    action,
+  ) async {
+    try {
+      if (action == PlaylistAction.cover) {
+        final pick = await showModalBottomSheet<bool>(
+          context: context,
+          showDragHandle: true,
+          builder: (context) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.image_outlined, color: lavender),
+                  title: const Text('Choose image'),
+                  onTap: () => Navigator.pop(context, true),
+                ),
+                if (playlists.cover(name) != null)
+                  ListTile(
+                    leading: const Icon(Icons.close, color: rose),
+                    title: const Text('Remove cover'),
+                    onTap: () => Navigator.pop(context, false),
+                  ),
+              ],
+            ),
+          ),
+        );
+        if (!mounted || pick == null) return;
+        final bytes = pick
+            ? await MusicLibrary.channel.invokeMethod<Uint8List>('pickCover')
+            : null;
+        if (!mounted || (pick && bytes == null)) return;
+        await playlists.setCover(name, bytes);
+        if (mounted) setState(() {});
+      } else if (action == PlaylistAction.rename) {
+        final next = await showDialog<String>(
+          context: context,
+          builder: (_) => PlaylistPicker(playlists, rename: name),
+        );
+        if (!mounted || next == null || next == name) return;
+        await playlists.rename(name, next);
+        if (!mounted) return;
+        setState(() {
+          if (playlist == name) playlist = next;
+          updateResults();
+        });
+        message('Renamed to $next');
+      } else {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Delete playlist?'),
+            scrollable: true,
+            content: Text(
+              'Remove “$name” from your playlists? All songs will stay on this device.',
+              style: const TextStyle(height: 1.5),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: rose,
+                  foregroundColor: plum,
+                ),
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Delete playlist'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) return;
+        await playlists.delete(name);
+        if (!mounted) return;
+        browse(destination: PixieTab.home);
+        message('Playlist deleted');
+      }
+    } on PlatformException {
+      if (mounted) message('Could not save playlist changes.');
+    }
+  });
+
+  Future<void> reorderPlaylist(int from, int to) async {
+    final name = playlist;
+    if (name == null ||
+        searching ||
+        from == to ||
+        from >= results.length ||
+        to >= results.length) {
+      return;
+    }
+    final saving = playlists.reorder(name, results, from, to);
+    setState(updateResults);
+    try {
+      await saving;
+    } on PlatformException {
+      if (!mounted) return;
+      setState(updateResults);
+      message('Could not save song order.');
+    }
+  }
+
   Future<void> actionsFor(Track song) async {
     final selectedPlaylist = playlist;
     final action = await showModalBottomSheet<SongAction>(
       context: context,
-      isScrollControlled: selectedPlaylist != null,
+      isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: plum,
       showDragHandle: true,
       builder: (_) =>
@@ -339,6 +540,8 @@ class _HomeState extends State<MyHomePage> {
   Future<void> editFilters() async {
     final value = await showModalBottomSheet<Filters>(
       context: context,
+      backgroundColor: plum,
+      showDragHandle: true,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (_) => FilterSheet(filters),
@@ -362,12 +565,32 @@ class _HomeState extends State<MyHomePage> {
 
   @override
   void dispose() {
+    player.removeListener(syncSelection);
+    selectedUri.dispose();
     MusicLibrary.channel.setMethodCallHandler(null);
     history.clearArtwork();
     listens.cancel();
+    notificationClicks.cancel();
     search.dispose();
     lifecycle.dispose();
     super.dispose();
+  }
+
+  Widget playlistCover(String name) {
+    final bytes = playlists.cover(name);
+    const fallback = PixelIcon('note', color: rose);
+    if (bytes == null) return fallback;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: Image.memory(
+        bytes,
+        width: 44,
+        height: 44,
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.none,
+        errorBuilder: (_, _, _) => fallback,
+      ),
+    );
   }
 
   Widget libraryView() {
@@ -406,7 +629,7 @@ class _HomeState extends State<MyHomePage> {
                 )
               else if (problem != 'platform')
                 FilledButton(
-                  onPressed: () => load(request: access),
+                  onPressed: () => load(request: access, rescan: !access),
                   child: Text(access ? 'Allow access' : 'Refresh'),
                 ),
               if (problem == 'denied')
@@ -428,12 +651,14 @@ class _HomeState extends State<MyHomePage> {
       );
     }
     if (tab == PixieTab.home && !browsing) {
-      return SingleChildScrollView(
+      final names = playlists.names.toList(growable: false);
+      return ListView.builder(
         key: const PageStorageKey(PixieTab.home),
         padding: const EdgeInsets.only(bottom: 18),
-        child: Column(
-          children: [
-            SelectionHeader(
+        itemCount: names.length + 1,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return SelectionHeader(
               onCreate: createPlaylist,
               history: history,
               featured: popular.firstOrNull ?? songs.first,
@@ -443,25 +668,106 @@ class _HomeState extends State<MyHomePage> {
               onPlay: (song) => playFrom(songs, songs.indexOf(song)),
               onFavorite: (song) =>
                   playFrom(favorites, favorites.indexOf(song)),
+            );
+          }
+          final name = names[index - 1];
+          return ListTile(
+            leading: playlistCover(name),
+            title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(
+              playlists.count(name) == 1
+                  ? '1 song'
+                  : '${playlists.count(name)} songs',
+              style: const TextStyle(fontSize: 12, color: lavender),
             ),
-            for (final name in playlists.names)
-              ListTile(
-                leading: const PixelIcon('note'),
-                title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                trailing: const Icon(Icons.chevron_right, color: lavender),
-                onTap: () => browse(named: name),
-              ),
-          ],
+            trailing: playlistMenu(name),
+            onTap: () => browse(named: name),
+          );
+        },
+      );
+    }
+    final sortable = playlist != null && !searching && results.length > 1;
+    final scaler = MediaQuery.textScalerOf(context);
+    // Skip directly to distant rows at standard sizes. Let enlarged text
+    // determine its own height rather than clipping it to a fixed extent.
+    final fixedHeight = scaler.scale(14) <= 16 && scaler.scale(11) <= 13;
+    final showDuration =
+        !sortable &&
+        MediaQuery.sizeOf(context).width >= 360 &&
+        scaler.scale(12) <= 16;
+    const rowHeight = 54.0;
+    Widget buildRow(BuildContext context, int index) {
+      final song = results[index];
+      final liked = history.liked(song);
+      final selected = song.uri == player.track?.uri;
+      return Material(
+        key: ValueKey(song.uri),
+        color: selected ? const Color(0x5528094d) : Colors.transparent,
+        child: InkWell(
+          onTap: () => playFrom(results, index),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(sortable ? 2 : 14, 1, 4, 1),
+            child: Row(
+              children: [
+                if (sortable) SongDragHandle(index),
+                Expanded(
+                  child: TrackLabel(
+                    history,
+                    song,
+                    size: 40,
+                    selected: selected,
+                  ),
+                ),
+                if (showDuration && song.duration > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Text(
+                      stamp(song.duration),
+                      style: const TextStyle(fontSize: 12, color: lavender),
+                    ),
+                  ),
+                IconButton(
+                  tooltip: liked ? 'Remove from favorites' : 'Add to favorites',
+                  onPressed: () => remember(song, HistoryAction.favorite),
+                  icon: PixelIcon(
+                    liked ? 'heart' : 'empty',
+                    size: 18,
+                    color: liked ? rose : lavender,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Song options',
+                  onPressed: () => actionsFor(song),
+                  icon: Image.asset(
+                    'assets/icons/song_more.png',
+                    width: 20,
+                    height: 20,
+                    filterQuality: FilterQuality.none,
+                    excludeFromSemantics: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       );
     }
+
     return CustomScrollView(
-      key: PageStorageKey((tab, searching, shelf, playlist)),
+      key: PageStorageKey((
+        tab,
+        searching,
+        shelf,
+        playlist,
+        group,
+        sort,
+        descending,
+      )),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 6, 6),
+            padding: const EdgeInsets.fromLTRB(14, 8, 4, 4),
             child: Row(
               children: [
                 Expanded(
@@ -471,14 +777,28 @@ class _HomeState extends State<MyHomePage> {
                       if (!browsing) const SectionTitle('All songs', 'bars'),
                       const SizedBox(height: 4),
                       Text(
-                        all.length == 1
+                        playlist != null
+                            ? (results.length == 1
+                                  ? '1 song'
+                                  : '${results.length} songs')
+                            : all.length == 1
                             ? (results.isEmpty ? '0 tracks' : '1 track')
                             : '${results.length} of ${all.length} tracks',
                         style: const TextStyle(fontSize: 12, color: lavender),
                       ),
+                      if (sortable)
+                        const Text(
+                          'Drag to reorder',
+                          style: TextStyle(
+                            fontSize: 11,
+                            height: 1.6,
+                            color: lavender,
+                          ),
+                        ),
                     ],
                   ),
                 ),
+                if (playlist != null && !searching) playlistMenu(playlist!),
                 IconButton(
                   tooltip: 'Library filters',
                   onPressed: editFilters,
@@ -486,8 +806,16 @@ class _HomeState extends State<MyHomePage> {
                 ),
                 IconButton(
                   tooltip: 'Refresh library',
-                  onPressed: busy ? null : load,
-                  icon: const Icon(Icons.refresh),
+                  onPressed: busy ? null : () => load(rescan: true),
+                  icon: busy
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: lavender,
+                          ),
+                        )
+                      : const Icon(Icons.refresh),
                 ),
               ],
             ),
@@ -502,6 +830,8 @@ class _HomeState extends State<MyHomePage> {
                 child: Text(
                   searching
                       ? 'No matching songs'
+                      : group != null
+                      ? 'No matching songs'
                       : playlist != null
                       ? 'No songs here yet. In All Songs, open a song’s menu and choose Add to Playlist.'
                       : shelf == Shelf.favorites
@@ -515,65 +845,23 @@ class _HomeState extends State<MyHomePage> {
           ),
         SliverPadding(
           padding: const EdgeInsets.only(bottom: 14),
-          sliver: SliverList.builder(
-            itemCount: results.length,
-            itemBuilder: (context, index) {
-              final song = results[index];
-              final liked = history.liked(song);
-              final selected = song.uri == player.track?.uri;
-              return Material(
-                color: selected ? const Color(0x5528094d) : Colors.transparent,
-                child: InkWell(
-                  onTap: player.loading ? null : () => playFrom(results, index),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 8, 6, 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: TrackLabel(history, song, selected: selected),
-                        ),
-                        if (song.duration > 0 &&
-                            MediaQuery.sizeOf(context).width >= 360 &&
-                            MediaQuery.textScalerOf(context).scale(12) <= 16)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 8),
-                            child: Text(
-                              stamp(song.duration),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: lavender,
-                              ),
-                            ),
-                          ),
-                        IconButton(
-                          tooltip: liked
-                              ? 'Remove from favorites'
-                              : 'Add to favorites',
-                          onPressed: () =>
-                              remember(song, HistoryAction.favorite),
-                          icon: PixelIcon(
-                            liked ? 'heart' : 'empty',
-                            color: liked ? rose : lavender,
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Song options',
-                          onPressed: () => actionsFor(song),
-                          icon: Image.asset(
-                            'assets/icons/song_more.png',
-                            width: 24,
-                            height: 24,
-                            filterQuality: FilterQuality.none,
-                            excludeFromSemantics: true,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+          sliver: sortable
+              ? SliverReorderableList(
+                  itemBuilder: buildRow,
+                  itemCount: results.length,
+                  onReorderItem: reorderPlaylist,
+                  itemExtent: fixedHeight ? rowHeight : null,
+                )
+              : fixedHeight
+              ? SliverFixedExtentList.builder(
+                  itemExtent: rowHeight,
+                  itemCount: results.length,
+                  itemBuilder: buildRow,
+                )
+              : SliverList.builder(
+                  itemCount: results.length,
+                  itemBuilder: buildRow,
                 ),
-              );
-            },
-          ),
         ),
       ],
     );
@@ -591,6 +879,7 @@ class _HomeState extends State<MyHomePage> {
         browse(
           section: searching ? shelf : null,
           named: searching ? playlist : null,
+          selectedGroup: searching ? group : null,
         );
       } else {
         browse(destination: PixieTab.home);
@@ -619,6 +908,7 @@ class _HomeState extends State<MyHomePage> {
                       onPressed: () => browse(
                         section: searching ? shelf : null,
                         named: searching ? playlist : null,
+                        selectedGroup: searching ? group : null,
                       ),
                       icon: const Icon(Icons.arrow_back),
                     )
@@ -643,12 +933,17 @@ class _HomeState extends State<MyHomePage> {
                       ),
                     )
                   : Text(
-                      playlist ?? shelf?.label ?? 'Pixie',
+                      playlist ?? group?.name ?? shelf?.label ?? 'Pixie',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 22, color: Colors.white),
                     ),
               actions: [
+                if (!searching &&
+                    tab == PixieTab.songs &&
+                    songs.isNotEmpty &&
+                    problem == null)
+                  LibraryMenu(sort, descending, sortSongs, viewGroup),
                 if (!searching && tab != PixieTab.downloads && songs.isNotEmpty)
                   ListenableBuilder(
                     listenable: player,
@@ -681,8 +976,12 @@ class _HomeState extends State<MyHomePage> {
                     child: IconButton.filled(
                       tooltip: 'Search',
                       style: IconButton.styleFrom(backgroundColor: lavender),
-                      onPressed: () =>
-                          browse(section: shelf, named: playlist, find: true),
+                      onPressed: () => browse(
+                        section: shelf,
+                        named: playlist,
+                        selectedGroup: group,
+                        find: true,
+                      ),
                       icon: const PixelIcon(
                         'search',
                         color: Color(0xff401aaf),
@@ -696,10 +995,16 @@ class _HomeState extends State<MyHomePage> {
               bottom: false,
               child: ListenableBuilder(
                 listenable: player,
-                builder: (context, _) => LayoutBuilder(
+                // Queue edits, timer changes and loading state only affect
+                // the controls. Rebuild rows when the highlighted URI changes.
+                child: ValueListenableBuilder<String?>(
+                  valueListenable: selectedUri,
+                  builder: (context, _, _) => libraryView(),
+                ),
+                builder: (context, library) => LayoutBuilder(
                   builder: (context, box) => Column(
                     children: [
-                      Expanded(child: libraryView()),
+                      Expanded(child: library!),
                       if (player.track != null &&
                           !(searching &&
                               MediaQuery.viewInsetsOf(context).bottom > 0))
@@ -708,7 +1013,7 @@ class _HomeState extends State<MyHomePage> {
                             maxHeight: box.maxHeight * .45,
                           ),
                           child: SingleChildScrollView(
-                            child: Controls(player, expandPlayer),
+                            child: Controls(player, history, expandPlayer),
                           ),
                         ),
                     ],
@@ -724,96 +1029,141 @@ class _HomeState extends State<MyHomePage> {
 }
 
 class Controls extends StatelessWidget {
-  const Controls(this.player, this.expand, {super.key});
+  const Controls(this.player, this.history, this.expand, {super.key});
   final Playback player;
+  final ListeningHistory history;
   final VoidCallback expand;
 
   @override
   Widget build(BuildContext context) {
     final audio = player.audio;
-    return ColoredBox(
-      color: const Color(0xff35105e),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: InkWell(
-                    onTap: expand,
-                    child: Row(
-                      children: [
-                        const Icon(Icons.keyboard_arrow_up, color: lavender),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Text(
-                            player.track!.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: lavender),
+    final song = player.track!;
+    final compact = MediaQuery.sizeOf(context).width < 355;
+    return Material(
+      color: const Color(0xff26084a),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: Color(0xffa16af6), width: 2)),
+          gradient: LinearGradient(
+            colors: [Color(0xff451278), Color(0xff26084a)],
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 9, 8, 1),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: expand,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TrackLabel(
+                              history,
+                              song,
+                              size: compact ? 36 : 44,
+                            ),
                           ),
-                        ),
-                      ],
+                          const Icon(
+                            Icons.keyboard_arrow_up,
+                            color: lavender,
+                            size: 20,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Previous',
-                  onPressed: player.hasPrevious && !player.loading
-                      ? player.previous
-                      : null,
-                  icon: const Icon(Icons.skip_previous),
-                ),
-                if (player.loading)
-                  const CircularProgressIndicator()
-                else if (player.failed)
-                  TextButton(
-                    onPressed: player.toggle,
-                    child: const Text('Retry'),
-                  )
-                else
-                  StreamBuilder<PlayerState>(
-                    stream: audio.playerStateStream,
-                    initialData: audio.playerState,
-                    builder: (context, snapshot) {
-                      final state = snapshot.requireData;
-                      final playing =
-                          state.playing &&
-                          state.processingState != ProcessingState.completed;
-                      return IconButton.filled(
-                        tooltip: playing ? 'Pause' : 'Play',
-                        onPressed: player.toggle,
-                        icon: Icon(playing ? Icons.pause : Icons.play_arrow),
-                      );
-                    },
+                  IconButton(
+                    tooltip: 'Previous',
+                    padding: EdgeInsets.zero,
+                    onPressed: player.hasPrevious && !player.loading
+                        ? player.previous
+                        : null,
+                    icon: Transform.flip(
+                      flipX: true,
+                      child: PixelIcon(
+                        'next',
+                        size: 21,
+                        color: player.hasPrevious
+                            ? lavender
+                            : const Color(0xff967aae),
+                      ),
+                    ),
                   ),
-                IconButton(
-                  tooltip: 'Next',
-                  onPressed: player.hasNext && !player.loading
-                      ? player.next
-                      : null,
-                  icon: const Icon(Icons.skip_next),
-                ),
-              ],
-            ),
-            if (player.failed)
-              const Text('Cannot play this file. Retry or choose another song.')
-            else if (!player.loading)
-              StreamBuilder<Duration?>(
-                stream: audio.durationStream,
-                initialData: audio.duration,
-                builder: (context, snapshot) {
-                  final length = snapshot.data ?? Duration.zero;
-                  return Progress(
-                    player,
-                    length,
-                    key: ValueKey(player.track!.uri),
-                  );
-                },
+                  if (player.loading)
+                    const SizedBox.square(
+                      dimension: 48,
+                      child: Center(
+                        child: SizedBox.square(
+                          dimension: 24,
+                          child: CircularProgressIndicator(
+                            color: rose,
+                            strokeWidth: 3,
+                          ),
+                        ),
+                      ),
+                    )
+                  else if (player.failed)
+                    TextButton(
+                      onPressed: player.toggle,
+                      child: const Text('Retry'),
+                    )
+                  else
+                    StreamBuilder<PlayerState>(
+                      stream: audio.playerStateStream,
+                      initialData: audio.playerState,
+                      builder: (context, snapshot) {
+                        final state = snapshot.requireData;
+                        final playing =
+                            state.playing &&
+                            state.processingState != ProcessingState.completed;
+                        return IconButton(
+                          tooltip: playing ? 'Pause' : 'Play',
+                          onPressed: player.toggle,
+                          padding: EdgeInsets.zero,
+                          icon: PixelIcon(
+                            playing ? 'pause' : 'play',
+                            color: rose,
+                            size: 36,
+                          ),
+                        );
+                      },
+                    ),
+                  IconButton(
+                    tooltip: 'Next',
+                    padding: EdgeInsets.zero,
+                    onPressed: player.hasNext && !player.loading
+                        ? player.next
+                        : null,
+                    icon: PixelIcon(
+                      'next',
+                      size: 21,
+                      color: player.hasNext
+                          ? lavender
+                          : const Color(0xff967aae),
+                    ),
+                  ),
+                ],
               ),
-          ],
+              if (player.failed)
+                const Text(
+                  'Cannot play this file. Retry or choose another song.',
+                )
+              else if (!player.loading)
+                StreamBuilder<Duration?>(
+                  stream: audio.durationStream,
+                  initialData: audio.duration,
+                  builder: (context, snapshot) => Progress(
+                    player,
+                    snapshot.data ?? Duration(milliseconds: song.duration),
+                    key: ValueKey(song.uri),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
