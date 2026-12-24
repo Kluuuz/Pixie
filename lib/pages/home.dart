@@ -9,6 +9,7 @@ import 'package:just_audio/just_audio.dart';
 import '../collection.dart';
 import '../player.dart';
 import 'filters.dart';
+import 'downloads.dart';
 import 'loading.dart';
 import 'library_tools.dart';
 import 'navigation.dart';
@@ -28,6 +29,7 @@ class MyHomePage extends StatefulWidget {
 
 class _HomeState extends State<MyHomePage> {
   final library = MusicLibrary();
+  Conversion? conversion;
   Playback get player => widget.player;
   late final AppLifecycleListener lifecycle;
   List<Track> songs = [];
@@ -572,6 +574,7 @@ class _HomeState extends State<MyHomePage> {
     listens.cancel();
     notificationClicks.cancel();
     search.dispose();
+    conversion?.dispose();
     lifecycle.dispose();
     super.dispose();
   }
@@ -594,7 +597,7 @@ class _HomeState extends State<MyHomePage> {
   }
 
   Widget libraryView() {
-    if (tab == PixieTab.downloads) return const DownloadsPlaceholder();
+    if (tab == PixieTab.downloads) return Downloads(conversion ??= Conversion());
     if (busy && songs.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -1006,7 +1009,7 @@ class _HomeState extends State<MyHomePage> {
                     children: [
                       Expanded(child: library!),
                       if (player.track != null &&
-                          !(searching &&
+                          !((searching || tab == PixieTab.downloads) &&
                               MediaQuery.viewInsetsOf(context).bottom > 0))
                         ConstrainedBox(
                           constraints: BoxConstraints(

@@ -927,8 +927,15 @@ void main() {
       await minimize(tester);
       await tester.tap(find.text('Downloads'));
       await tester.pumpAndSettle();
-      expect(find.text('Coming soon'), findsOneWidget);
-      expect(find.byType(TextField), findsNothing);
+      expect(find.text('YouTube to MP3'), findsOneWidget);
+      await tester.enterText(
+        find.byType(TextField),
+        'https://example.org/watch?v=abcdefghijk',
+      );
+      await tester.tap(find.text('Convert to MP3'));
+      await tester.pumpAndSettle();
+      expect(find.text('Paste a valid YouTube video link.'), findsOneWidget);
+      tester.testTextInput.hide();
       expect(find.byTooltip('Search'), findsNothing);
       expect(audio.playing, isTrue);
       await tester.tap(find.byTooltip('Next'));
