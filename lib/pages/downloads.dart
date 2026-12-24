@@ -1,0 +1,426 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_lame/flutter_lame.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../youtube_audio.dart';
+import 'pixel_art.dart';
+
+const _channel = MethodChannel('pixie/mp3');
+
+String? youtubeId(String text) {
+  final uri = Uri.tryParse(text.trim());
+  if (uri == null || !['https', 'http'].contains(uri.scheme)) return null;
+  final parts = uri.pathSegments;
+  String? id;
+  if (uri.host == 'youtu.be' && parts.length == 1) {
+    id = parts.first;
+  } else if (const {
+    'youtube.com',
+    'www.youtube.com',
+    'music.youtube.com',
+    'm.youtube.com',
+  }.contains(uri.host)) {
+    if (uri.path == '/watch') id = uri.queryParameters['v'];
+    if (parts.length == 2 &&
+        const {'shorts', 'embed', 'live'}.contains(parts.first)) {
+      id = parts.last;
+    }
+  }
+  return id != null && RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(id) ? id : null;
+}
+
+class Conversion extends ChangeNotifier {
+  final link = TextEditingController();
+  bool running = false;
+  String? title;
+  int? percent;
+  bool saving = false;
+  void edit(String value) {
+    if (running) return;
+    link.text = value;
+    title = null;
+    percent = null;
+    _update('');
+  }
+
+  String status = '';
+  SendPort? _cancel;
+  bool _cancelled = false;
+  bool _closed = false;
+
+  void _update(String message) {
+    status = message;
+    if (!_closed) notifyListeners();
+  }
+
+  void cancel() {
+    _cancelled = true;
+    _cancel?.send(null);
+    _update('Cancelling…');
+  }
+
+  Future<void> start() async {
+    if (running) return;
+    final id = youtubeId(link.text);
+    if (id == null) return _update('Paste a valid YouTube video link.');
+    title = null;
+    percent = null;
+    running = true;
+    _cancelled = false;
+    _update('Preparing…');
+    final updates = ReceivePort();
+    updates.listen((event) {
+      if (event is SendPort) {
+        _cancel = event;
+        if (_cancelled) event.send(null);
+      } else if (!_cancelled && event is (String, int)) {
+        percent = event.$2;
+        _update('${event.$1}  ${event.$2}%');
+      } else if (!_cancelled && event is (String,)) {
+        title = event.$1;
+        _update('Downloading…');
+      } else if (!_cancelled && event is String) {
+        saving = event == 'Saving…';
+        percent = null;
+        _update(event);
+      }
+    });
+    try {
+      if (await _channel.invokeMethod<bool>('prepare') != true) {
+        status = 'Allow storage access to save music.';
+        return;
+      }
+      final cache = await getTemporaryDirectory();
+      if (_cancelled) {
+        status = 'Cancelled';
+        return;
+      }
+      status = await _runConversion(id, cache.path, updates.sendPort);
+    } catch (error, stack) {
+      debugPrint('Pixie conversion startup: ${error.runtimeType}\n$stack');
+      status = 'Could not start conversion. Try again.';
+    } finally {
+      updates.close();
+      saving = false;
+      running = false;
+      _cancel = null;
+      if (!_closed) notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    if (running) cancel();
+    link.dispose();
+    super.dispose();
+  }
+}
+
+// Keep the isolate closure separate from the listener and its ReceivePort.
+Future<String> _runConversion(String id, String cache, SendPort updates) {
+  final token = RootIsolateToken.instance!;
+  return Isolate.run(() => _convert(id, cache, token, updates));
+}
+
+Future<String> _convert(
+  String id,
+  String cache,
+  RootIsolateToken token,
+  SendPort updates,
+) async {
+  BackgroundIsolateBinaryMessenger.ensureInitialized(token);
+  final yt = YoutubeAudio();
+  final stop = ReceivePort();
+  var cancelled = false;
+  stop.listen((_) {
+    cancelled = true;
+    yt.close();
+  });
+  updates.send(stop.sendPort);
+  final directory = Directory('$cache/pixie-conversion');
+
+  var failure =
+      'Video unavailable. Check your connection or try another public video.';
+  try {
+    if (await directory.exists()) await directory.delete(recursive: true);
+    await directory.create();
+    updates.send('Finding audio…');
+    final video = await yt.resolve(id);
+    if (cancelled) return 'Cancelled';
+    updates.send((video.title,));
+    failure = 'Audio unavailable. Try another video or retry later.';
+    final input = await yt.download(
+      video.sources,
+      directory,
+      (value) => updates.send(('Downloading', value)),
+    );
+    if (cancelled) return 'Cancelled';
+    final output = File('${directory.path}/output.mp3');
+    failure = 'Could not encode this audio. Try another video.';
+    updates.send('Converting to MP3…');
+    await _encode(input, output, () => cancelled, updates);
+    if (cancelled) return 'Cancelled';
+    failure = 'Could not save the MP3. Check storage space.';
+    updates.send('Saving…');
+    final name = await _channel.invokeMethod<String>('publish', {
+      'path': output.path,
+      'title': video.title,
+    });
+    return 'Saved to Music/Pixie/$name';
+  } catch (error, stack) {
+    if (cancelled) return 'Cancelled';
+    if (error is AudioTransferDenied) {
+      return 'YouTube stopped this download. No MP3 was saved. Try another video.';
+    }
+    debugPrint('Pixie conversion: ${error.runtimeType}\n$stack');
+    if (error is SocketException || error is TimeoutException) {
+      return 'Connection lost. Check your internet and try again.';
+    }
+    if (error is FileSystemException) return 'Check available storage space.';
+    return failure;
+  } finally {
+    stop.close();
+    yt.close();
+    try {
+      if (await directory.exists()) await directory.delete(recursive: true);
+    } on FileSystemException {
+      // Retry cleanup when the next conversion starts.
+    }
+  }
+}
+
+Future<void> _encode(
+  File input,
+  File output,
+  bool Function() cancelled,
+  SendPort updates,
+) async {
+  final file = await output.open(mode: FileMode.write);
+  LameMp3Encoder? encoder;
+  try {
+    final durationUs = await _channel.invokeMethod<int>('decode', input.path);
+    var frames = 0;
+    var last = -1;
+    while (!cancelled()) {
+      final chunk = (await _channel.invokeMapMethod<String, dynamic>('pcm'))!;
+      final bytes = chunk['data'] as Uint8List;
+      if (bytes.isEmpty) break;
+      final channels = chunk['channels'] as int;
+      encoder ??= LameMp3Encoder(
+        sampleRate: chunk['rate'] as int,
+        numChannels: channels,
+      );
+      final samples = ByteData.sublistView(bytes);
+      final left = Int16List(bytes.length ~/ (channels * 2));
+      final right = channels == 2 ? Int16List(left.length) : null;
+      for (var i = 0; i < left.length; i++) {
+        final offset = i * channels * 2;
+        left[i] = samples.getInt16(offset, Endian.little);
+        if (right != null) {
+          right[i] = samples.getInt16(offset + 2, Endian.little);
+        }
+      }
+      await file.writeFrom(
+        await encoder.encode(leftChannel: left, rightChannel: right),
+      );
+      frames += left.length;
+      if (durationUs != null && durationUs > 0) {
+        final rate = chunk['rate'] as int;
+        final percent = (frames * 100000000 ~/ (durationUs * rate)).clamp(
+          0,
+          99,
+        );
+        if (percent != last) updates.send(('Converting to MP3', percent));
+        last = percent;
+      }
+    }
+    if (cancelled()) return;
+    if (encoder == null) throw StateError('Empty audio');
+    await file.writeFrom(await encoder.flush());
+  } finally {
+    await file.close();
+    await _channel.invokeMethod<void>('finish');
+    await encoder?.close();
+  }
+}
+
+class Downloads extends StatelessWidget {
+  const Downloads(this.job, {super.key});
+  final Conversion job;
+  Future<void> _paste(BuildContext context) async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!context.mounted || job.running) return;
+    final value = data?.text?.trim();
+    if (value == null || value.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Copy a YouTube link first.')),
+      );
+      return;
+    }
+    job.edit(value);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: job,
+    builder: (context, _) => ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      children: [
+        const Row(
+          children: [
+            PixelIcon('download', size: 26, color: rose),
+            SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'YouTube to MP3',
+                style: TextStyle(fontSize: 19, height: 1.4),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: const ShapeDecoration(
+            color: Color(0xff300e57),
+            shape: BeveledRectangleBorder(
+              side: BorderSide(color: Color(0xff9675c9), width: 1.5),
+              borderRadius: BorderRadius.all(Radius.circular(10)),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Video link',
+                style: TextStyle(fontSize: 13, color: lavender),
+              ),
+              const SizedBox(height: 10),
+              Semantics(
+                container: true,
+                child: TextField(
+                  controller: job.link,
+                  onChanged: (_) {
+                    if (job.status.isNotEmpty) {
+                      job.title = null;
+                      job._update('');
+                    }
+                  },
+                  enabled: !job.running,
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  textInputAction: TextInputAction.done,
+                  style: const TextStyle(fontSize: 13, height: 1.5),
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: const Color(0xff200b40),
+                    hintText: 'Paste a YouTube link',
+                    hintStyle: const TextStyle(color: lavender, fontSize: 12),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 14,
+                    ),
+                    border: const OutlineInputBorder(),
+                    suffixIcon: ValueListenableBuilder(
+                      valueListenable: job.link,
+                      builder: (context, value, _) {
+                        final empty = value.text.isEmpty;
+                        return IconButton(
+                          tooltip: empty ? 'Paste link' : 'Clear link',
+                          onPressed: job.running
+                              ? null
+                              : () {
+                                  if (empty) {
+                                    _paste(context);
+                                  } else {
+                                    job.edit('');
+                                  }
+                                },
+                          icon: Icon(
+                            empty ? Icons.content_paste : Icons.close,
+                            color: lavender,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text('MP3  /  128 kbps', style: TextStyle(fontSize: 13)),
+              const SizedBox(height: 8),
+              const Text(
+                'Save to Music/Pixie',
+                style: TextStyle(fontSize: 12, color: lavender, height: 1.5),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: job.saving || job._cancelled && job.running
+                    ? null
+                    : () {
+                        FocusScope.of(context).unfocus();
+                        if (job.running) {
+                          job.cancel();
+                        } else {
+                          job.start();
+                        }
+                      },
+                child: Text(
+                  job.running ? 'Cancel' : 'Convert to MP3',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (job.title != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 18),
+            child: Text(
+              job.title!,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 14, height: 1.5),
+            ),
+          ),
+        if (job.running)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: LinearProgressIndicator(
+              minHeight: 7,
+              color: rose,
+              backgroundColor: plum,
+              value: job.percent == null ? null : job.percent! / 100,
+            ),
+          ),
+        if (job.status.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Semantics(
+              liveRegion: !job.running,
+              child: Text(
+                job.status,
+                style: const TextStyle(height: 1.5, fontSize: 13),
+              ),
+            ),
+          ),
+        const SizedBox(height: 18),
+        Text(
+          job.running
+              ? 'Keep Pixie open. You can switch tabs.'
+              : 'Only download videos you own or have permission to use.',
+          style: const TextStyle(color: lavender, height: 1.6, fontSize: 12),
+        ),
+      ],
+    ),
+  );
+}
