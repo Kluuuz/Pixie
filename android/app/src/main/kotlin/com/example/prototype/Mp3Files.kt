@@ -42,7 +42,9 @@ class Mp3Files(private val context: Context) {
                         inputDone = false
                         outputDone = false
                         rate = 0
-                        null
+                        if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                            format.getLong(MediaFormat.KEY_DURATION)
+                        } else null
                     }
                     "pcm" -> readChunk()
                     "finish" -> {
@@ -148,6 +150,11 @@ class Mp3Files(private val context: Context) {
             resolver.delete(uri, null, null)
             throw e
         }
-        return "$name.mp3"
+        // MediaStore may append a suffix when a title already exists.
+        return runCatching {
+            resolver.query(uri, arrayOf(Media.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull() ?: "$name.mp3"
     }
 }

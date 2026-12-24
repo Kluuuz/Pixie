@@ -1009,7 +1009,7 @@ class _HomeState extends State<MyHomePage> {
                     children: [
                       Expanded(child: library!),
                       if (player.track != null &&
-                          !(searching &&
+                          !((searching || tab == PixieTab.downloads) &&
                               MediaQuery.viewInsetsOf(context).bottom > 0))
                         ConstrainedBox(
                           constraints: BoxConstraints(

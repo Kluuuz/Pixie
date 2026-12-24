@@ -1,6 +1,6 @@
 # Pixie project progress
 
-Last updated 2026-12-23 · Android only · Flutter · Baseline commit `4dc8fba`
+Last updated 2026-12-24 · Android only · Flutter · Baseline commit `4dc8fba`
 
 Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Check the working tree for newer changes. The phase table describes the current state. The log records how it changed.
 
@@ -14,13 +14,14 @@ Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Chec
 | 4. Pixel interface | Implemented | Startup screen, Home, All Songs, Downloads, search, favorites, listening history, playlists, Up next, song actions, filters, mini player and expanded player | Check compact rows, large text and scrolling on Android 13 hardware. |
 | 5. Release verification | A70 manual pass reported | Emulator release checks, simulated library benchmarks, measured rendering improvements and a user-reported manual pass on the optimized Itel A70 build | Record remaining performance measurements and device checks. |
 | 6. Library and playback enhancements | Implemented | Album, artist and folder browsing, saved sorting, paused session restoration, sleep timer, playlist ordering and custom covers | Verify Android image picking and restoration across process restarts on a phone. |
-| 7. YouTube to MP3 | In progress | Downloads form, single on-device conversion job, Android decoding and MP3 encoding | Resolve live stream availability and verify a playable saved MP3 on Android. |
+| 7. YouTube to MP3 | Partially verified | Android release converted a short public trailer, indexed it and played it offline | Longer transfers returned HTTP 403. Check availability, cancellation and A70 performance during conversion. |
 
 Implemented means the feature is in the project. Physical verification remains open wherever listed. See [release measurements](PHASE5.md) and [Flutter tests](test/widget_test.dart) for evidence.
 
 ## Next checks
 
-- [ ] Verify a permitted public video on Android, cancellation, offline recovery, local playback during conversion and A70 scrolling under load. Confirm Music/Pixie indexing and that a saved file plays offline.
+- [x] Verify a permitted public trailer on the Android 17 emulator, Music/Pixie indexing and offline playback.
+- [ ] Verify longer videos where full audio is available, cancellation, offline recovery, local playback during conversion and A70 scrolling under load.
 
 - [x] Capture the Itel A70 (Android 13) scrolling baseline with the real library, including first and repeat gestures with playback paused and playing. Compare Flutter renderer timings and record device details, frame counts and PSS in [PHASE5.md](PHASE5.md#itel-a70-scrolling--2026-12-23).
 - [x] Compare shared raster landscapes and cached icon paths on the A70 with automated drags and flings.
@@ -39,6 +40,20 @@ Implemented means the feature is in the project. Physical verification remains o
 Local video conversion and additional download sources remain deferred.
 
 ## Update log
+
+### 2026-12-24 — Git pre-push audit
+
+Confirmed that `prototype/` is the Git root and that no tracked files match the current ignore rules. Git already ignores the existing APK outputs, Flutter caches, IDE files, Android SDK paths and standard Android signing files. `git check-ignore` found gaps for copied APKs and app bundles, `.env` files, `android/.kotlin/` and `android/app/build/`. Checked local Git history and current source for common credential patterns and found no matches. The history review used filename and token patterns. The audit changed this log only and required no app build or device test.
+
+### 2026-12-24 — Downloads and on-device conversion
+
+Final universal APK (56,652,155 bytes) passed analysis, 44 Flutter tests including the 5,000-song regression, and all five playback resource checks. Added encoding progress from decoded sample counts and cleared stale status when editing. Repeated the live Sintel conversion on the Android 17 emulator. MediaStore preserved the original and saved another 837,171-byte file with a (1) suffix, which Pixie displayed. The longer Big Buck Bunny video (YE7VzlLtp-4) stopped during the transfer. The interface reported the failure and Music/Pixie contained only the two complete MP3s. The intermediate percentage display, cancellation and physical A70 performance still need verification.
+
+Replaced the generic manifest's video-first check with [direct audio selection](lib/youtube_audio.dart) and bounded transfers. Updated the [Downloads UI](lib/pages/downloads.dart) with paste and clear controls, a title, progress and the Music/Pixie destination. Moving the worker launch outside the UI listener fixed a startup failure reproduced on the emulator. The release converted Blender's 53-second Sintel trailer (HOfdboHvshg) to an 837,171-byte MP3. All Songs showed 4 of 4 tracks and a 0:52 duration. With airplane mode on and Wi-Fi off, the Android session resumed at 49,247 ms and advanced to the next track. The headless emulator provided no audible output. Two longer Big Buck Bunny transfers received HTTP 403 partway through desktop checks. Physical A70 conversion performance remains open.
+
+### 2026-12-23 — Gradle native access warning
+
+The reported warning identifies Gradle 9.3.1's native-platform loader. Left Java and build settings unchanged. The existing release APK passed tool/check_playback_resources.ps1 for all five icons. The exact launcher JDK and outcome of the reported invocation remain unconfirmed. No rebuild or device test. Phase 7 and next checks remain unchanged.
 
 Newest first. The initial history summarizes Git commits, project notes and recorded checks. Historical test counts apply only to the recorded runs.
 
