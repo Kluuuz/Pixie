@@ -4,7 +4,10 @@ import 'dart:io';
 
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
-class AudioTransferDenied implements Exception {}
+class AudioTransferDenied implements Exception {
+  AudioTransferDenied(this.status);
+  final int status;
+}
 
 class AudioRateLimited implements Exception {}
 
@@ -22,6 +25,7 @@ class YoutubeAudio {
   final _metadata = YoutubeHttpClient();
   final _media = HttpClient()..connectionTimeout = const Duration(seconds: 15);
   static const _timeout = Duration(seconds: 25);
+  static const _androidRangeLength = 10379935;
   final _stop = Completer<void>();
   bool get _closed => _stop.isCompleted;
 
@@ -102,30 +106,43 @@ class YoutubeAudio {
     void Function(int) progress, {
     void Function()? onRetry,
   }) async {
-    for (final source in sources.take(3)) {
+    AudioTransferDenied? denied;
+    final seen = <Uri>{};
+    for (final source in sources.where((s) => seen.add(s.url)).take(3)) {
       if (_closed) break;
+      if (seen.length > 1) progress(0);
       final file = File('${folder.path}/audio.${source.extension}');
       final output = await file.open(mode: FileMode.write);
       var complete = false;
       try {
         complete = await _transfer(source, output, progress, onRetry);
         if (complete) return file;
+      } on AudioTransferDenied catch (error) {
+        // A signed URL can fail independently of other offered renditions.
+        // Authentication failures and rate limits must stop immediately.
+        if (error.status != 403) rethrow;
+        denied = error;
       } finally {
         await output.close();
         if (!complete) await file.delete();
       }
     }
+    if (denied != null) throw denied;
     throw const FormatException('Audio unavailable');
   }
 
-  // Stream a single response under disk backpressure. Resume only when the
-  // server supplied a strong validator for the exact same representation.
+  // Stream media to disk under backpressure. Resume only when the server
+  // supplied a strong validator for the exact same representation.
   Future<bool> _transfer(
     AudioSource source,
     RandomAccessFile output,
     void Function(int) progress,
     void Function()? onRetry,
   ) async {
+    if (source.url.queryParameters['c'] == 'ANDROID') {
+      return _transferAndroid(source, output, progress, onRetry);
+    }
+
     var received = 0;
     var last = -1;
     String? validator;
@@ -160,7 +177,7 @@ class YoutubeAudio {
         if ((status != 200 && !partial) ||
             response.headers.contentType?.primaryType == 'text') {
           await response.listen(null).cancel();
-          if (status == 401 || status == 403) throw AudioTransferDenied();
+          if (status == 401 || status == 403) throw AudioTransferDenied(status);
           if (status == 429) throw AudioRateLimited();
           if (status == 408 ||
               status == 502 ||
@@ -204,5 +221,143 @@ class YoutubeAudio {
       }
     }
     return false;
+  }
+
+  Future<bool> _transferAndroid(
+    AudioSource source,
+    RandomAccessFile output,
+    void Function(int) progress,
+    void Function()? onRetry,
+  ) async {
+    var received = 0;
+    var last = -1;
+    String? validator;
+
+    while (received < source.length && !_closed) {
+      var attempt = 0;
+      var segmentComplete = false;
+      while (attempt < 3 && !_closed && !segmentComplete) {
+        if (attempt > 0) {
+          onRetry?.call();
+          last = -1;
+          await Future.any([
+            _stop.future,
+            Future<void>.delayed(Duration(milliseconds: 400 * attempt)),
+          ]);
+          if (_closed) break;
+        }
+
+        final start = received;
+        final end = (start + _androidRangeLength - 1).clamp(
+          0,
+          source.length - 1,
+        );
+        try {
+          final request = await _media.getUrl(source.url).timeout(_timeout);
+          request.followRedirects = false;
+          request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+          request.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-$end');
+          if (start > 0 && validator != null) {
+            request.headers.set(HttpHeaders.ifRangeHeader, validator);
+          }
+
+          final response = await request.close().timeout(_timeout);
+          final status = response.statusCode;
+          final tag = response.headers.value(HttpHeaders.etagHeader);
+          if (status == 401 || status == 403) {
+            await response.listen(null).cancel();
+            throw AudioTransferDenied(status);
+          }
+          if (status == 429) {
+            await response.listen(null).cancel();
+            throw AudioRateLimited();
+          }
+          if (status == 408 ||
+              status == 502 ||
+              status == 503 ||
+              status == 504) {
+            await response.listen(null).cancel();
+            throw AudioInterrupted();
+          }
+          if (status == 404 && received == 0) {
+            await response.listen(null).cancel();
+            return false;
+          }
+          if (response.headers.contentType?.primaryType == 'text') {
+            await response.listen(null).cancel();
+            throw const FormatException('Invalid audio response');
+          }
+
+          if (status == 200) {
+            if (received > 0) {
+              await output.truncate(0);
+              await output.setPosition(0);
+              received = 0;
+              validator = null;
+            }
+            validator = tag != null && tag.startsWith('"') ? tag : null;
+            await for (final chunk in response.timeout(_timeout)) {
+              if (_closed) return false;
+              if (received + chunk.length > source.length) {
+                throw const FormatException('Invalid audio size');
+              }
+              await output.writeFrom(chunk);
+              received += chunk.length;
+              final percent = received * 100 ~/ source.length;
+              if (percent != last) progress(percent);
+              last = percent;
+            }
+            if (received == source.length && !_closed) return true;
+            throw AudioInterrupted();
+          }
+
+          final expectedRange = 'bytes $start-$end/${source.length}';
+          if (status != 206 ||
+              response.headers.value(HttpHeaders.contentRangeHeader) !=
+                  expectedRange ||
+              validator != null && tag != null && tag != validator) {
+            await response.listen(null).cancel();
+            throw const FormatException('Invalid audio range');
+          }
+          if (tag != null && tag.startsWith('"')) validator = tag;
+
+          final segmentLength = end - start + 1;
+          var segmentReceived = 0;
+          await output.setPosition(start);
+          await for (final chunk in response.timeout(_timeout)) {
+            if (_closed) return false;
+            if (segmentReceived + chunk.length > segmentLength) {
+              throw const FormatException('Invalid audio size');
+            }
+            await output.writeFrom(chunk);
+            segmentReceived += chunk.length;
+            received += chunk.length;
+            final percent = received * 100 ~/ source.length;
+            if (percent != last) progress(percent);
+            last = percent;
+          }
+          if (segmentReceived != segmentLength) throw AudioInterrupted();
+          segmentComplete = true;
+        } catch (error) {
+          if (_closed) break;
+          if (error is! SocketException &&
+              error is! TimeoutException &&
+              error is! HttpException &&
+              error is! AudioInterrupted) {
+            rethrow;
+          }
+          if (validator == null && received > 0) {
+            await output.truncate(0);
+            await output.setPosition(0);
+            received = 0;
+          }
+          if (attempt == 2 || received == source.length) rethrow;
+          attempt++;
+        }
+      }
+      if (_closed) break;
+      if (!segmentComplete) return false;
+    }
+    return received == source.length && !_closed;
   }
 }

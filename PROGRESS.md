@@ -14,11 +14,21 @@ Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Chec
 | 4. Pixel interface | Implemented | Startup screen, Home, All Songs, Downloads, search, favorites, listening history, playlists, Up next, song actions, filters, mini player and expanded player | Check compact rows, large text and scrolling on Android 13 hardware. |
 | 5. Release verification | A70 manual pass and conversion profiling | Emulator release checks, simulated libraries, A70 scrolling and conversion samples, and installed release hash verification | Check audible output, sustained use, power and performance on a second device. |
 | 6. Library and playback enhancements | Implemented | Album, artist and folder browsing, saved sorting, paused session restoration, sleep timer, playlist ordering and custom covers | Verify Android image picking and restoration across process restarts on a phone. |
-| 7. YouTube to MP3 | Partially verified | Previous short live trailer plus six- and twelve-minute controlled conversions on the A70. Bounded retries, cancellation and local encoding work in controlled checks. | Verify a longer permitted live YouTube transfer, low storage and offline recovery on hardware. |
+| 7. YouTube to MP3 | Android 403 unresolved | Standalone desktop yt-dlp completed the reported link. Pixie's existing downloader still fails it. | Prove the replacement on Android before changing production downloads. |
 
 Implemented means the feature is in the project. Physical verification remains open wherever listed. See [release measurements](PHASE5.md) and [Flutter tests](test/widget_test.dart) for evidence.
 
 ## Next checks
+
+### Planned Android downloader trial
+
+1. Build an isolated Android test variant. Check [youtubedl-android](https://github.com/yausername/youtubedl-android) for compatibility with the tested yt-dlp and EJS versions, a supported Android JavaScript runtime, Flutter's minimum SDK and A70 ABI. Verify packaged versions on device. Keep runtime dependencies pinned and local. Avoid FFmpeg, a server, startup network calls and broad storage permissions.
+2. After submission only, run a single cancellable worker via the Pixie MP3 platform channel. Pass a validated single video ID, disable playlists, prefer M4A audio and let yt-dlp finish the transfer. Check space before writing to the job cache. Report throttled progress, cancel subprocesses and remove partial files on failure. Stop on persistent denial or rate limits.
+3. Hand the completed file to the existing MediaExtractor, MediaCodec and LAME pipeline. Publish once to Music/Pixie only after successful conversion. Keep the current release unchanged until tested.
+4. On A70 test the exact radio link, Sintel and Big Buck Bunny through completion and offline playback. Verify one indexed MP3 per job, duration, cancellation, offline recovery and low storage. Compare APK size, cold start, memory and scrolling during playback against PHASE5.md, then run analysis, tests, release build and packaged icon checks.
+
+- [x] Reproduce the reported radio link on desktop. Transfer returned 403 before encoding.
+- [ ] Verify a complete transfer before testing MP3 publication and playback on Android. Recheck Big Buck Bunny on device.
 
 - [x] Verify a permitted public trailer on the Android 17 emulator, Music/Pixie indexing and offline playback.
 - [x] Exercise transfers with controlled full, short, interrupted, denied and rate-limited responses. Check resume offsets, cancellation and cleanup.
@@ -42,6 +52,24 @@ Implemented means the feature is in the project. Physical verification remains o
 Local video conversion and additional download sources remain deferred.
 
 ## Update log
+
+### 2026-12-27 — Standalone alternative succeeded on desktop
+
+Temporary desktop yt-dlp 2026.12.12 with yt-dlp-ejs 0.9.0 and Node 24.24.0 returned exit code 0 for TWfvolD1z3w. Repeated with the full radio URL and playlist processing disabled. Format 140 completed with 4,771,497 bytes and an MP4 ftyp/dash header. Streamed to memory and discarded. No account cookies or server used. Android wrapper and JavaScript runtime compatibility remain unverified. ADB listed no devices. No MP3 encoding, playback, app changes or release build in this trial.
+
+### 2026-12-27 — Reported radio link still denied
+
+Desktop resolution of TWfvolD1z3w returned the expected title and four audio entries. Transfer ended in HTTP 403. Smaller ranges (512 and 128 KiB) reached partial progress only. Alternative library client profiles failed to resolve usable audio or returned 403. Reverted experiments and removed temporary data. Added radio URL parsing coverage. All 18 Downloads tests passed. Phase 7 remains blocked for this video. No new APK or on-device verification.
+
+### 2026-12-27 — Alternate audio URLs after HTTP 403
+
+The first denied transfer previously aborted selection before encoding. Pixie now tries up to three distinct audio URLs from the playable response, clearing partial files and resetting progress. HTTP 401 and 429 still stop immediately. Analysis passed, all 60 tests passed including Android fallback and the large library, and the release APK built with all five playback icons verified via SDK aapt2.
+
+Desktop live checks downloaded 846,744 bytes for Sintel (HOfdboHvshg). Big Buck Bunny (aqz-KE-bpKQ) returned 403 even with alternatives. Matching the metadata user agent and separately preferring smaller streams also failed and were discarded. No ADB device was attached. The user's URL, Android conversion and playback were untested in this run.
+
+### 2026-12-27 — Bounded Android media ranges
+
+The Android YouTube client now downloads media with bounded byte-range requests, splitting long sources into ranges and resuming an interrupted range only when a strong ETag confirms the representation. Existing non-Android range behavior is unchanged. Added regressions for a cut range and a transfer crossing the range limit. `flutter test test\downloads_test.dart` and `flutter analyze` passed. Live YouTube verification of a long permitted source remains open.
 
 ### 2026-12-27 — A70 responsiveness and final APK
 

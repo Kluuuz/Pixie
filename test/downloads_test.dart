@@ -130,6 +130,94 @@ void main() {
       expect(requests, 2);
     });
 
+    test(
+      'uses bounded Android ranges and resumes an interrupted range',
+      () async {
+        server.listen((req) async {
+          final response = req.response;
+          response.headers.set('etag', '"sample"');
+          if (++requests == 1) {
+            expect(req.headers.value('range'), 'bytes=0-4');
+            response.statusCode = 206;
+            response.headers.set('content-range', 'bytes 0-4/5');
+            response.add([1, 2]);
+          } else {
+            expect(req.headers.value('range'), 'bytes=2-4');
+            expect(req.headers.value('if-range'), '"sample"');
+            response.statusCode = 206;
+            response.headers.set('content-range', 'bytes 2-4/5');
+            response.add([3, 4, 5]);
+          }
+          await response.close();
+        });
+        final file = await client.download(
+          [
+            AudioSource(
+              Uri.http('127.0.0.1:${server.port}', '/audio', {'c': 'ANDROID'}),
+              5,
+              'm4a',
+              128000,
+            ),
+          ],
+          folder,
+          progress.add,
+        );
+        expect(await file.readAsBytes(), [1, 2, 3, 4, 5]);
+        expect(requests, 2);
+      },
+    );
+
+    test('splits large Android transfers into bounded ranges', () async {
+      const firstLength = 10379935;
+      const totalLength = firstLength + 2;
+      server.listen((req) async {
+        final response = req.response;
+        response.statusCode = 206;
+        response.headers.set('etag', '"sample"');
+        if (++requests == 1) {
+          expect(req.headers.value('range'), 'bytes=0-${firstLength - 1}');
+          response.headers.set(
+            'content-range',
+            'bytes 0-${firstLength - 1}/$totalLength',
+          );
+          final block = List<int>.filled(65536, 7);
+          var remaining = firstLength;
+          while (remaining > 0) {
+            final size = remaining < block.length ? remaining : block.length;
+            response.add(block.sublist(0, size));
+            remaining -= size;
+          }
+        } else {
+          expect(
+            req.headers.value('range'),
+            'bytes=$firstLength-${totalLength - 1}',
+          );
+          expect(req.headers.value('if-range'), '"sample"');
+          response.headers.set(
+            'content-range',
+            'bytes $firstLength-${totalLength - 1}/$totalLength',
+          );
+          response.add([8, 9]);
+        }
+        await response.close();
+      });
+      final file = await client.download(
+        [
+          AudioSource(
+            Uri.http('127.0.0.1:${server.port}', '/audio', {'c': 'ANDROID'}),
+            totalLength,
+            'm4a',
+            128000,
+          ),
+        ],
+        folder,
+        progress.add,
+      );
+      expect(await file.length(), totalLength);
+      expect((await file.openRead(0, 1).first).single, 7);
+      expect(requests, 2);
+    });
+
     test('restarts cleanly when the representation changes', () async {
       server.listen((req) async {
         final first = ++requests == 1;
@@ -140,6 +228,50 @@ void main() {
       expect(await (await download(3)).readAsBytes(), [1, 2, 3]);
       expect(requests, 2);
     });
+
+    for (final code in [401, 403, 429]) {
+      test('Android source HTTP $code with another rendition', () async {
+        server.listen((req) async {
+          requests++;
+          if (req.uri.path == '/first') {
+            req.response.statusCode = code;
+          } else {
+            req.response.add([4, 5, 6]);
+          }
+          await req.response.close();
+        });
+        AudioSource source(String path) => AudioSource(
+          Uri.http('127.0.0.1:${server.port}', path, {'c': 'ANDROID'}),
+          3,
+          path == '/first' ? 'm4a' : 'webm',
+          128000,
+        );
+        final first = source('/first');
+        final result = client.download(
+          [first, first, source('/second')],
+          folder,
+          progress.add,
+        );
+        if (code == 403) {
+          final file = await result;
+          expect(await file.readAsBytes(), [4, 5, 6]);
+          expect(progress.last, 100);
+          expect(requests, 2);
+          expect(await folder.list().length, 1);
+        } else {
+          await expectLater(
+            result,
+            throwsA(
+              code == 401
+                  ? isA<AudioTransferDenied>()
+                  : isA<AudioRateLimited>(),
+            ),
+          );
+          expect(requests, 1);
+          expect(await folder.list().isEmpty, isTrue);
+        }
+      });
+    }
 
     for (final code in [403, 429, 503]) {
       test('handles HTTP $code and removes partial data', () async {
@@ -198,6 +330,7 @@ void main() {
     for (final link in [
       'https://youtu.be/$id?si=test',
       'https://music.youtube.com/watch?v=$id&list=test',
+      'https://www.youtube.com/watch?v=$id&list=RD$id&start_radio=1',
       'https://youtube.com/shorts/$id',
     ]) {
       expect(youtubeId(link), id);

@@ -28,7 +28,9 @@ Pixie can also attempt to download public YouTube audio and convert it to MP3 on
 
 Paste a video link in Downloads and tap **Convert to MP3**. Keep Pixie open while it works. You can switch tabs and play local tracks. The job shows download and encoding progress. You can cancel until saving begins. Completed MP3s go to `Music/Pixie` and appear in All Songs when they match your filters.
 
-Pixie checks available storage and retries interrupted transfers up to twice. It resumes when the server confirms the file is unchanged. Otherwise it restarts the transfer. If the server denies access or limits requests, Pixie stops and removes partial data.
+Pixie starts yt-dlp on a background worker only after submission. It requests one audio stream, prefers M4A, checks storage and clears temporary files after conversion or cancellation. Progress polling pauses during active scrolling.
+
+Android builds use youtubedl-android 0.18.1 for Python and QuickJS. Gradle downloads the pinned yt-dlp 2026.12.12 release from GitHub and checks SHA-256 before bundling it. A clean build requires network access. Playback and startup remain offline.
 
 > YouTube download availability can vary and is not guaranteed. Longer downloads or some unavailable videos may fail with HTTP or transfer errors.
 

@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_lame/flutter_lame.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../youtube_audio.dart';
 import 'pixel_art.dart';
 
 const _channel = MethodChannel('pixie/mp3');
@@ -173,7 +172,7 @@ Future<String> _convert(
   SendPort updates,
 ) async {
   BackgroundIsolateBinaryMessenger.ensureInitialized(token);
-  final yt = YoutubeAudio();
+  Timer? monitor;
   final stop = ReceivePort();
   var cancelled = false;
   // A short lease prevents a disposed list or tab switch stranding the job.
@@ -190,7 +189,11 @@ Future<String> _convert(
       return;
     }
     cancelled = true;
-    yt.close();
+    if (monitor != null) {
+      unawaited(
+        _channel.invokeMethod<void>('cancelYoutube').catchError((_) {}),
+      );
+    }
   });
   updates.send(stop.sendPort);
   final directory = Directory('$cache/pixie-conversion');
@@ -201,28 +204,46 @@ Future<String> _convert(
     if (await directory.exists()) await directory.delete(recursive: true);
     await directory.create();
     if (cancelled) return 'Cancelled';
-    updates.send('Finding audio…');
-    final video = await yt.resolve(id);
-    if (cancelled) return 'Cancelled';
-    updates.send((video.title,));
-    final requiredBytes = conversionSpace(
-      video.sources.first.length,
-      video.seconds,
+    updates.send('Preparing downloader…');
+    var previous = -2;
+    var polling = false;
+    monitor = Timer.periodic(const Duration(milliseconds: 300), (_) async {
+      if (polling ||
+          cancelled ||
+          (scroll.isRunning && scroll.elapsedMilliseconds < 500)) {
+        return;
+      }
+      polling = true;
+      try {
+        final p = await _channel.invokeMethod<int>('youtubeProgress');
+        if (monitor != null && p != null && p >= -1 && p != previous) {
+          previous = p;
+          updates.send(p == -1 ? 'Finding audio…' : ('Downloading', p));
+        }
+      } on PlatformException {
+        // The transfer result is authoritative.
+      } finally {
+        polling = false;
+      }
+    });
+    final video = await _channel.invokeMapMethod<String, dynamic>(
+      'youtube',
+      id,
     );
+    monitor.cancel();
+    monitor = null;
+    if (cancelled) return 'Cancelled';
+    final title = video!['title'] as String;
+    updates.send((title,));
+    final input = File(video['path'] as String);
+    final seconds = video['seconds'] as int;
+    final requiredBytes = conversionSpace(await input.length(), seconds);
     final available = await _channel.invokeMethod<int>('availableBytes');
     if (cancelled) return 'Cancelled';
     if (available != null && available < requiredBytes) {
       final mb = (requiredBytes + 1048575) ~/ 1048576;
       return 'Free up space. This conversion needs about $mb MB available.';
     }
-    failure = 'Audio unavailable. Try another video or retry later.';
-    final input = await yt.download(
-      video.sources,
-      directory,
-      (value) => updates.send(('Downloading', value)),
-      onRetry: () => updates.send('Transfer interrupted. Retrying…'),
-    );
-    if (cancelled) return 'Cancelled';
     final output = File('${directory.path}/output.mp3');
     failure = 'Could not encode this audio. Try another video.';
     updates.send('Converting to MP3…');
@@ -240,22 +261,22 @@ Future<String> _convert(
     await input.delete();
     final name = await _channel.invokeMethod<String>('publish', {
       'path': output.path,
-      'title': video.title,
+      'title': title,
     });
     return 'Saved to Music/Pixie/$name';
   } catch (error, stack) {
     if (cancelled) return 'Cancelled';
-    if (error is AudioTransferDenied) {
-      return 'YouTube denied this download. No MP3 was saved. Try another video.';
+    if (error is PlatformException && error.code == 'denied') {
+      return 'YouTube denied this download. No MP3 was saved. Try again later.';
     }
-    if (error is AudioRateLimited) {
+    if (error is PlatformException && error.code == 'limited') {
       return 'Too many requests. Wait a while before trying again.';
     }
     debugPrint('Pixie conversion: ${error.runtimeType}\n$stack');
     if (error is SocketException ||
         error is TimeoutException ||
         error is HttpException ||
-        error is AudioInterrupted) {
+        error is PlatformException && error.code == 'offline') {
       return 'Connection lost. Check your internet and try again.';
     }
     if (error is FileSystemException ||
@@ -265,7 +286,7 @@ Future<String> _convert(
     return failure;
   } finally {
     stop.close();
-    yt.close();
+    monitor?.cancel();
     try {
       if (await directory.exists()) await directory.delete(recursive: true);
     } on FileSystemException {
