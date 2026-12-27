@@ -26,7 +26,9 @@ The app scans Android storage for local audio, keeps playback and library data o
 
 Pixie can also attempt to download public YouTube audio and convert it to MP3 on the device. The audio source is resolved and downloaded on-device, decoded with Android `MediaCodec`, and encoded with LAME.
 
-Converted tracks are saved in `Music/Pixie` and should then appear in the local library. Download cancellation and progress are supported by the interface.
+Paste a video link in Downloads and tap **Convert to MP3**. Keep Pixie open while it works. You can switch tabs and play local tracks. The job shows download and encoding progress. You can cancel until saving begins. Completed MP3s go to `Music/Pixie` and appear in All Songs when they match your filters.
+
+Pixie checks available storage and retries interrupted transfers up to twice. It resumes when the server confirms the file is unchanged. Otherwise it restarts the transfer. If the server denies access or limits requests, Pixie stops and removes partial data.
 
 > YouTube download availability can vary and is not guaranteed. Longer downloads or some unavailable videos may fail with HTTP or transfer errors.
 

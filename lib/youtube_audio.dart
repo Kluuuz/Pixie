@@ -6,6 +6,10 @@ import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 class AudioTransferDenied implements Exception {}
 
+class AudioRateLimited implements Exception {}
+
+class AudioInterrupted implements Exception {}
+
 class AudioSource {
   const AudioSource(this.url, this.length, this.extension, this.bitrate);
   final Uri url;
@@ -18,18 +22,21 @@ class YoutubeAudio {
   final _metadata = YoutubeHttpClient();
   final _media = HttpClient()..connectionTimeout = const Duration(seconds: 15);
   static const _timeout = Duration(seconds: 25);
-  bool _closed = false;
+  final _stop = Completer<void>();
+  bool get _closed => _stop.isCompleted;
 
   void close() {
     if (_closed) return;
-    _closed = true;
+    _stop.complete();
     _metadata.close();
     _media.close(force: true);
   }
 
   // The generic manifest checks a video rendition first. Only request audio
   // URLs supplied directly for this playable video.
-  Future<({String title, List<AudioSource> sources})> resolve(String id) async {
+  Future<({String title, List<AudioSource> sources, int? seconds})> resolve(
+    String id,
+  ) async {
     final client = YoutubeApiClient.androidSdkless;
     final body = await _metadata
         .postString(
@@ -51,7 +58,11 @@ class YoutubeAudio {
       data['streamingData']?['adaptiveFormats'] ?? [],
     );
     if (sources.isEmpty) throw const FormatException('No audio');
-    return (title: data['videoDetails']['title'] as String, sources: sources);
+    return (
+      title: data['videoDetails']['title'] as String,
+      sources: sources,
+      seconds: int.tryParse('${data['videoDetails']['lengthSeconds']}'),
+    );
   }
 
   static List<AudioSource> parseFormats(List<dynamic> formats) {
@@ -88,55 +99,110 @@ class YoutubeAudio {
   Future<File> download(
     List<AudioSource> sources,
     Directory folder,
-    void Function(int) progress,
-  ) async {
+    void Function(int) progress, {
+    void Function()? onRetry,
+  }) async {
     for (final source in sources.take(3)) {
       if (_closed) break;
       final file = File('${folder.path}/audio.${source.extension}');
       final output = await file.open(mode: FileMode.write);
+      var complete = false;
       try {
-        var received = 0;
-        var last = -1;
-        while (received < source.length && !_closed) {
-          final end = (received + 256 * 1024 - 1).clamp(0, source.length - 1);
-          final request = await _media.getUrl(source.url).timeout(_timeout);
-          request.headers.set(HttpHeaders.rangeHeader, 'bytes=$received-$end');
-          final response = await request.close().timeout(_timeout);
-          final range = response.headers.value(HttpHeaders.contentRangeHeader);
-          final partial =
-              response.statusCode == 206 &&
-              range == 'bytes $received-$end/${source.length}';
-          final full = response.statusCode == 200 && received == 0;
-          if ((!partial && !full) ||
-              response.headers.contentType?.primaryType == 'text') {
-            await response.listen(null).cancel();
-            if (response.statusCode == 403 && received > 0) {
-              throw AudioTransferDenied();
-            }
-            if (received > 0 || response.statusCode == 429) {
-              throw const FormatException('Audio transfer interrupted');
-            }
-            break;
-          }
-          final expected = full ? source.length : end + 1;
-          await for (final chunk in response.timeout(_timeout)) {
-            received += chunk.length;
-            if (received > expected) {
-              throw const FormatException('Invalid audio size');
-            }
-            await output.writeFrom(chunk);
-            final percent = received * 100 ~/ source.length;
-            if (percent != last) progress(percent);
-            last = percent;
-          }
-          if (received != expected) break;
-        }
-        if (received == source.length) return file;
+        complete = await _transfer(source, output, progress, onRetry);
+        if (complete) return file;
       } finally {
         await output.close();
+        if (!complete) await file.delete();
       }
-      await file.delete();
     }
     throw const FormatException('Audio unavailable');
+  }
+
+  // Stream a single response under disk backpressure. Resume only when the
+  // server supplied a strong validator for the exact same representation.
+  Future<bool> _transfer(
+    AudioSource source,
+    RandomAccessFile output,
+    void Function(int) progress,
+    void Function()? onRetry,
+  ) async {
+    var received = 0;
+    var last = -1;
+    String? validator;
+    for (var attempt = 0; attempt < 3 && !_closed; attempt++) {
+      if (attempt > 0) {
+        onRetry?.call();
+        last = -1;
+        await Future.any([
+          _stop.future,
+          Future<void>.delayed(Duration(milliseconds: 400 * attempt)),
+        ]);
+        if (_closed) break;
+      }
+      try {
+        final request = await _media.getUrl(source.url).timeout(_timeout);
+        request.followRedirects = false;
+        request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+        if (received > 0 && validator != null) {
+          request.headers.set(HttpHeaders.rangeHeader, 'bytes=$received-');
+          request.headers.set(HttpHeaders.ifRangeHeader, validator);
+        }
+        final response = await request.close().timeout(_timeout);
+        final status = response.statusCode;
+        final tag = response.headers.value(HttpHeaders.etagHeader);
+        final partial =
+            status == 206 &&
+            received > 0 &&
+            validator != null &&
+            (tag == null || tag == validator) &&
+            response.headers.value(HttpHeaders.contentRangeHeader) ==
+                'bytes $received-${source.length - 1}/${source.length}';
+        if ((status != 200 && !partial) ||
+            response.headers.contentType?.primaryType == 'text') {
+          await response.listen(null).cancel();
+          if (status == 401 || status == 403) throw AudioTransferDenied();
+          if (status == 429) throw AudioRateLimited();
+          if (status == 408 ||
+              status == 502 ||
+              status == 503 ||
+              status == 504) {
+            throw AudioInterrupted();
+          }
+          if (received == 0 && status == 404) return false;
+          throw const FormatException('Invalid audio response');
+        }
+        if (!partial) {
+          if (received > 0) {
+            await output.truncate(0);
+            await output.setPosition(0);
+            received = 0;
+          }
+          validator = tag != null && tag.startsWith('"') ? tag : null;
+        }
+        await for (final chunk in response.timeout(_timeout)) {
+          if (_closed) return false;
+          if (received + chunk.length > source.length) {
+            throw const FormatException('Invalid audio size');
+          }
+          await output.writeFrom(chunk);
+          received += chunk.length;
+          final percent = received * 100 ~/ source.length;
+          if (percent != last) progress(percent);
+          last = percent;
+        }
+        if (received == source.length && !_closed) return true;
+        throw AudioInterrupted();
+      } catch (error) {
+        if (_closed) break;
+        if (error is! SocketException &&
+            error is! TimeoutException &&
+            error is! HttpException &&
+            error is! AudioInterrupted) {
+          rethrow;
+        }
+        if (attempt == 2 || received == source.length) rethrow;
+      }
+    }
+    return false;
   }
 }

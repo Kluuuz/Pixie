@@ -51,8 +51,23 @@ class Conversion extends ChangeNotifier {
 
   String status = '';
   SendPort? _cancel;
+  final _scrollPulse = Stopwatch();
   bool _cancelled = false;
   bool _closed = false;
+
+  void onScroll(ScrollNotification event) {
+    if (!running || _cancel == null || saving || _cancelled) return;
+    if (event is ScrollEndNotification) {
+      _scrollPulse.stop();
+      _cancel!.send(false);
+    } else if (event is ScrollUpdateNotification &&
+        (!_scrollPulse.isRunning || _scrollPulse.elapsedMilliseconds >= 120)) {
+      _scrollPulse
+        ..reset()
+        ..start();
+      _cancel!.send(true);
+    }
+  }
 
   void _update(String message) {
     status = message;
@@ -60,6 +75,7 @@ class Conversion extends ChangeNotifier {
   }
 
   void cancel() {
+    if (!running || saving || _cancelled) return;
     _cancelled = true;
     _cancel?.send(null);
     _update('Cancelling…');
@@ -75,24 +91,44 @@ class Conversion extends ChangeNotifier {
     _cancelled = false;
     _update('Preparing…');
     final updates = ReceivePort();
+    final progressClock = Stopwatch()..start();
     updates.listen((event) {
-      if (event is SendPort) {
+      if (event is (SendPort,)) {
+        // Decide on the UI isolate so an accepted cancel always wins.
+        saving = !_cancelled && !_closed;
+        event.$1.send(saving);
+        if (saving) {
+          percent = null;
+          _update('Saving…');
+        }
+      } else if (event is SendPort) {
         _cancel = event;
         if (_cancelled) event.send(null);
       } else if (!_cancelled && event is (String, int)) {
+        // Fast transfers can emit every percentage before a single UI frame.
+        if (percent != null &&
+            event.$2 < 99 &&
+            progressClock.elapsedMilliseconds < 125) {
+          return;
+        }
+        progressClock.reset();
         percent = event.$2;
         _update('${event.$1}  ${event.$2}%');
       } else if (!_cancelled && event is (String,)) {
         title = event.$1;
         _update('Downloading…');
       } else if (!_cancelled && event is String) {
-        saving = event == 'Saving…';
         percent = null;
         _update(event);
       }
     });
     try {
-      if (await _channel.invokeMethod<bool>('prepare') != true) {
+      final allowed = await _channel.invokeMethod<bool>('prepare');
+      if (_cancelled) {
+        status = 'Cancelled';
+        return;
+      }
+      if (allowed != true) {
         status = 'Allow storage access to save music.';
         return;
       }
@@ -110,6 +146,7 @@ class Conversion extends ChangeNotifier {
       saving = false;
       running = false;
       _cancel = null;
+      _scrollPulse.stop();
       if (!_closed) notifyListeners();
     }
   }
@@ -139,7 +176,19 @@ Future<String> _convert(
   final yt = YoutubeAudio();
   final stop = ReceivePort();
   var cancelled = false;
-  stop.listen((_) {
+  // A short lease prevents a disposed list or tab switch stranding the job.
+  final scroll = Stopwatch();
+  stop.listen((event) {
+    if (event is bool) {
+      if (event) {
+        scroll
+          ..reset()
+          ..start();
+      } else {
+        scroll.stop();
+      }
+      return;
+    }
     cancelled = true;
     yt.close();
   });
@@ -151,24 +200,44 @@ Future<String> _convert(
   try {
     if (await directory.exists()) await directory.delete(recursive: true);
     await directory.create();
+    if (cancelled) return 'Cancelled';
     updates.send('Finding audio…');
     final video = await yt.resolve(id);
     if (cancelled) return 'Cancelled';
     updates.send((video.title,));
+    final requiredBytes = conversionSpace(
+      video.sources.first.length,
+      video.seconds,
+    );
+    final available = await _channel.invokeMethod<int>('availableBytes');
+    if (cancelled) return 'Cancelled';
+    if (available != null && available < requiredBytes) {
+      final mb = (requiredBytes + 1048575) ~/ 1048576;
+      return 'Free up space. This conversion needs about $mb MB available.';
+    }
     failure = 'Audio unavailable. Try another video or retry later.';
     final input = await yt.download(
       video.sources,
       directory,
       (value) => updates.send(('Downloading', value)),
+      onRetry: () => updates.send('Transfer interrupted. Retrying…'),
     );
     if (cancelled) return 'Cancelled';
     final output = File('${directory.path}/output.mp3');
     failure = 'Could not encode this audio. Try another video.';
     updates.send('Converting to MP3…');
-    await _encode(input, output, () => cancelled, updates);
+    await _encode(input, output, () => cancelled, scroll, updates);
     if (cancelled) return 'Cancelled';
     failure = 'Could not save the MP3. Check storage space.';
-    updates.send('Saving…');
+    final approval = ReceivePort();
+    updates.send((approval.sendPort,));
+    final publish = await approval.first.timeout(
+      const Duration(seconds: 10),
+      onTimeout: () => false,
+    );
+    approval.close();
+    if (cancelled || publish != true) return 'Cancelled';
+    await input.delete();
     final name = await _channel.invokeMethod<String>('publish', {
       'path': output.path,
       'title': video.title,
@@ -177,13 +246,22 @@ Future<String> _convert(
   } catch (error, stack) {
     if (cancelled) return 'Cancelled';
     if (error is AudioTransferDenied) {
-      return 'YouTube stopped this download. No MP3 was saved. Try another video.';
+      return 'YouTube denied this download. No MP3 was saved. Try another video.';
+    }
+    if (error is AudioRateLimited) {
+      return 'Too many requests. Wait a while before trying again.';
     }
     debugPrint('Pixie conversion: ${error.runtimeType}\n$stack');
-    if (error is SocketException || error is TimeoutException) {
+    if (error is SocketException ||
+        error is TimeoutException ||
+        error is HttpException ||
+        error is AudioInterrupted) {
       return 'Connection lost. Check your internet and try again.';
     }
-    if (error is FileSystemException) return 'Check available storage space.';
+    if (error is FileSystemException ||
+        error is PlatformException && error.code == 'storage') {
+      return 'Check available storage space.';
+    }
     return failure;
   } finally {
     stop.close();
@@ -196,10 +274,19 @@ Future<String> _convert(
   }
 }
 
+// Cache holds input + MP3 during encoding, then two MP3 copies while saving.
+int conversionSpace(int inputBytes, int? seconds) {
+  final encoded = seconds != null && seconds > 0 ? seconds * 16000 : inputBytes;
+  return (inputBytes > encoded ? inputBytes : encoded) +
+      encoded +
+      4 * 1024 * 1024;
+}
+
 Future<void> _encode(
   File input,
   File output,
   bool Function() cancelled,
+  Stopwatch scroll,
   SendPort updates,
 ) async {
   final file = await output.open(mode: FileMode.write);
@@ -209,6 +296,13 @@ Future<void> _encode(
     var frames = 0;
     var last = -1;
     while (!cancelled()) {
+      // Yield between PCM chunks while a drag or fling needs the CPU.
+      while (scroll.isRunning &&
+          scroll.elapsedMilliseconds < 250 &&
+          !cancelled()) {
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+      }
+      if (cancelled()) return;
       final chunk = (await _channel.invokeMapMethod<String, dynamic>('pcm'))!;
       final bytes = chunk['data'] as Uint8List;
       if (bytes.isEmpty) break;
@@ -217,14 +311,15 @@ Future<void> _encode(
         sampleRate: chunk['rate'] as int,
         numChannels: channels,
       );
-      final samples = ByteData.sublistView(bytes);
-      final left = Int16List(bytes.length ~/ (channels * 2));
+      // Platform channels can place PCM at an odd offset inside the message.
+      // Copy only unaligned chunks and keep aligned mono input zero-copy.
+      final samples = pcmSamples(bytes);
+      final left = channels == 1 ? samples : Int16List(samples.length ~/ 2);
       final right = channels == 2 ? Int16List(left.length) : null;
-      for (var i = 0; i < left.length; i++) {
-        final offset = i * channels * 2;
-        left[i] = samples.getInt16(offset, Endian.little);
-        if (right != null) {
-          right[i] = samples.getInt16(offset + 2, Endian.little);
+      if (right != null) {
+        for (var i = 0; i < left.length; i++) {
+          left[i] = samples[2 * i];
+          right[i] = samples[2 * i + 1];
         }
       }
       await file.writeFrom(
@@ -245,11 +340,17 @@ Future<void> _encode(
     if (encoder == null) throw StateError('Empty audio');
     await file.writeFrom(await encoder.flush());
   } finally {
-    await file.close();
-    await _channel.invokeMethod<void>('finish');
-    await encoder?.close();
+    await Future.wait<void>([
+      file.close(),
+      _channel.invokeMethod<void>('finish'),
+      if (encoder != null) encoder.close(),
+    ]);
   }
 }
+
+Int16List pcmSamples(Uint8List bytes) => Int16List.sublistView(
+  bytes.offsetInBytes.isOdd ? Uint8List.fromList(bytes) : bytes,
+);
 
 class Downloads extends StatelessWidget {
   const Downloads(this.job, {super.key});
@@ -375,7 +476,11 @@ class Downloads extends StatelessWidget {
                         }
                       },
                 child: Text(
-                  job.running ? 'Cancel' : 'Convert to MP3',
+                  job.saving
+                      ? 'Saving…'
+                      : job.running
+                      ? 'Cancel'
+                      : 'Convert to MP3',
                   textAlign: TextAlign.center,
                 ),
               ),

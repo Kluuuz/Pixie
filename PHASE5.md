@@ -39,6 +39,24 @@ The host output meter reported zero samples below 0.0001 across 2,155 samples ov
 
 The emulator runs above had no phone connected. Physical scrolling measurements are recorded below. The phone still needs startup, refresh, and prolonged playback comparisons. Check actual sound, removable storage, headset disconnection, Bluetooth, interruptions, secured lock-screen controls and notification reopening in airplane mode. Repeat after signing the distribution build.
 
+## Itel A70 during conversion · 2026-12-27
+
+Itel A70, Android 13, 720 × 1612 at 60 Hz. All Songs initially showed 40 of 49 tracks and the test added three MP3s. The test used instrumented ARM64 release builds, a synthetic local track playing in Pixie, four alternating 750 ms drags per sample and Flutter raster timings in the phone log. A USB loopback server served the same 12-minute AAC file on both builds. It cut the first response at 1 MiB so the downloader had to resume. The measurements exclude YouTube resolution.
+
+| While playing | Raster median | Raster p95 | Raster frames over 16.67 ms | PSS snapshot |
+| --- | ---: | ---: | ---: | ---: |
+| Before · playback alone | 10.89 ms | 17.23 ms | 25 / 200 | 116,910 KiB |
+| Before · download | 10.30 ms | 16.47 ms | 10 / 242 | 133,299 KiB |
+| Before · encoding | 16.24 ms | 18.26 ms | 63 / 192 | 123,278 KiB |
+| Before · encoding repeat | 12.17 ms | 20.65 ms | 27 / 204 | 124,604 KiB |
+| After · playback alone | 12.17 ms | 18.39 ms | 23 / 207 | 113,903 KiB |
+| After · download | 11.08 ms | 17.08 ms | 17 / 203 | 131,429 KiB |
+| After · encoding | 10.74 ms | 11.61 ms | 0 / 207 | 121,429 KiB |
+| After · encoding repeat | 10.96 ms | 16.94 ms | 13 / 206 | 121,048 KiB |
+| After · encoding repeat 2 | 10.81 ms | 13.10 ms | 0 / 207 | 121,843 KiB |
+
+The first AAC run encoded in about 163 seconds and published a 12:00 file. The second build throttled progress updates and yielded between encoding chunks during active scrolling. Its three encoding samples had 13 of 620 frames over budget, compared with 90 of 396 before. The download samples varied in the opposite direction. The second job was cancelled during encoding to check cleanup. Android reported active playback throughout the gestures. These are short raster samples with a small library. They do not measure audible gaps, sustained battery use, or the time to complete a full conversion under continuous scrolling.
+
 ## Itel A70 scrolling · 2026-12-23
 
 Measured the Itel A70 (A665L) on Android 13 at 720 × 1612 and 60 Hz. All Songs showed 38 of 47 tracks with the user's filters. The installed APK matched the workspace release. Three automated 750 ms drags on that release showed presentation gaps of roughly 100–150 ms on the Flutter SurfaceView.

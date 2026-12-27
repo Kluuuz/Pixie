@@ -1,6 +1,6 @@
 # Pixie project progress
 
-Last updated 2026-12-24 · Android only · Flutter · Baseline commit `4dc8fba`
+Last updated 2026-12-27 · Android only · Flutter · Baseline commit `4dc8fba`
 
 Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Check the working tree for newer changes. The phase table describes the current state. The log records how it changed.
 
@@ -12,16 +12,18 @@ Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Chec
 | 2. Library and queue | Implemented | MediaStore discovery, saved filters, deduplication, automatic updates, manual indexing of Music and Download, previous, next and automatic advance | Check removable storage and changes to a large real library. |
 | 3. Background playback | Implemented | Shared queue and media session, foreground service, notification controls and reopening Now Playing without duplicating the player | Check physical headsets, interruptions and secured lock screens. |
 | 4. Pixel interface | Implemented | Startup screen, Home, All Songs, Downloads, search, favorites, listening history, playlists, Up next, song actions, filters, mini player and expanded player | Check compact rows, large text and scrolling on Android 13 hardware. |
-| 5. Release verification | A70 manual pass reported | Emulator release checks, simulated library benchmarks, measured rendering improvements and a user-reported manual pass on the optimized Itel A70 build | Record remaining performance measurements and device checks. |
+| 5. Release verification | A70 manual pass and conversion profiling | Emulator release checks, simulated libraries, A70 scrolling and conversion samples, and installed release hash verification | Check audible output, sustained use, power and performance on a second device. |
 | 6. Library and playback enhancements | Implemented | Album, artist and folder browsing, saved sorting, paused session restoration, sleep timer, playlist ordering and custom covers | Verify Android image picking and restoration across process restarts on a phone. |
-| 7. YouTube to MP3 | Partially verified | Android release converted a short public trailer, indexed it and played it offline | Longer transfers returned HTTP 403. Check availability, cancellation and A70 performance during conversion. |
+| 7. YouTube to MP3 | Partially verified | Previous short live trailer plus six- and twelve-minute controlled conversions on the A70. Bounded retries, cancellation and local encoding work in controlled checks. | Verify a longer permitted live YouTube transfer, low storage and offline recovery on hardware. |
 
 Implemented means the feature is in the project. Physical verification remains open wherever listed. See [release measurements](PHASE5.md) and [Flutter tests](test/widget_test.dart) for evidence.
 
 ## Next checks
 
 - [x] Verify a permitted public trailer on the Android 17 emulator, Music/Pixie indexing and offline playback.
-- [ ] Verify longer videos where full audio is available, cancellation, offline recovery, local playback during conversion and A70 scrolling under load.
+- [x] Exercise transfers with controlled full, short, interrupted, denied and rate-limited responses. Check resume offsets, cancellation and cleanup.
+- [x] Check progress, output indexing and local playback on the A70. Compare library scrolling with playback during a controlled transfer and encode.
+- [ ] Verify a longer authorized YouTube source on the production build. Test offline recovery, insufficient storage and audible output on hardware.
 
 - [x] Capture the Itel A70 (Android 13) scrolling baseline with the real library, including first and repeat gestures with playback paused and playing. Compare Flutter renderer timings and record device details, frame counts and PSS in [PHASE5.md](PHASE5.md#itel-a70-scrolling--2026-12-23).
 - [x] Compare shared raster landscapes and cached icon paths on the A70 with automated drags and flings.
@@ -40,6 +42,22 @@ Implemented means the feature is in the project. Physical verification remains o
 Local video conversion and additional download sources remain deferred.
 
 ## Update log
+
+### 2026-12-27 — A70 responsiveness and final APK
+
+The encoder now yields between PCM chunks while the library is scrolling. A time limit lets it resume if a tab switch removes the list during a gesture. With local playback active and a controlled AAC conversion, the [A70 scrolling runs](PHASE5.md#itel-a70-during-conversion--2026-12-27) recorded 90 of 396 raster frames above 16.67 ms before this adjustment and 13 of 620 afterward. The transfer sample still had 17 of 203 above budget. Cancelling during encoding after 10% cleared the cache and published no extra track. Both cancellation paths and the interrupted transfer used an instrumented release with a controlled source. The tests used silence and synthetic noise, so audio quality and audible gaps remain unverified.
+
+Flutter analysis found no issues. All 55 tests passed, including the [Downloads suite](test/downloads_test.dart) and 5,000-track regression. Built the universal release from lib/main.dart, verified five playback icons and checked all three native app libraries for test markers. Updated Pixie in place and confirmed that the installed APK matched the 56,717,691-byte release by SHA-256. Phone launch, a blank Downloads field and validation of an empty submission passed. Removed the test-only tracks, temporary source and USB port mapping. The supplied URL identified a commercial music video, so the live test still needs a permitted speech-only upload. The earlier live 403 remains unverified on the new transfer path. Private release signing remains deferred.
+
+### 2026-12-27 — Transfer recovery and A70 conversion
+
+Changed [audio transfer](lib/youtube_audio.dart) to stream to disk, check the expected length, and retry temporary failures twice. Resume requires a strong ETag and a matching byte range. A changed file starts from zero. HTTP 403 and 429 stop the transfer. [Downloads](lib/pages/downloads.dart) estimates required space, handles cancellation before publishing, limits UI progress updates and releases the input before saving. [Android decoding](android/app/src/main/kotlin/com/example/prototype/Mp3Files.kt) reuses PCM storage. The first A70 test exposed an alignment error with a typed view of platform-channel bytes. Added an unaligned-buffer regression and verified the fix on the phone.
+
+Used a temporary instrumented ARM64 release on the Itel A70 (Android 13). A local test source supplied silent WAV and synthetic AAC data. The resolver was replaced in the test entry point only. Six minutes of WAV resumed at byte 1,048,620 and saved in Music/Pixie. A second save preserved the original. Cancelling a transfer at about 30% cleared the temporary directory within 20 ms and left both complete files intact. A controlled 12-minute AAC response resumed at byte 1,048,576, downloaded in about 12 seconds, encoded in 163 seconds and saved in 0.36 seconds. MediaStore reported 720,065 ms and 11,521,043 bytes. Local playback remained active during the sampled swipes. No live YouTube media was fetched in this run. A longer permitted live transfer and low-storage hardware checks remain open.
+
+### 2026-12-24 — Downloads readiness review
+
+Reviewed the updated README at `388b52c` against the Dart transfer and conversion code, Android publishing code, tests and previous emulator results. The recorded longer transfer stopped before encoding. Automated Downloads tests cover link and format parsing. The next checks above cover transfer failure handling, progress, cancellation, cleanup and on-device performance. The current UI asks listeners to keep Pixie open during conversion and allows tab switching. The focused Flutter rerun could not access the SDK cache lockfile, and ADB could not start its daemon. This review changed the tracker only.
 
 ### 2026-12-24 — Git pre-push audit
 
