@@ -597,7 +597,9 @@ class _HomeState extends State<MyHomePage> {
   }
 
   Widget libraryView() {
-    if (tab == PixieTab.downloads) return Downloads(conversion ??= Conversion());
+    if (tab == PixieTab.downloads) {
+      return Downloads(conversion ??= Conversion());
+    }
     if (busy && songs.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -1000,9 +1002,15 @@ class _HomeState extends State<MyHomePage> {
                 listenable: player,
                 // Queue edits, timer changes and loading state only affect
                 // the controls. Rebuild rows when the highlighted URI changes.
-                child: ValueListenableBuilder<String?>(
-                  valueListenable: selectedUri,
-                  builder: (context, _, _) => libraryView(),
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: (event) {
+                    conversion?.onScroll(event);
+                    return false;
+                  },
+                  child: ValueListenableBuilder<String?>(
+                    valueListenable: selectedUri,
+                    builder: (context, _, _) => libraryView(),
+                  ),
                 ),
                 builder: (context, library) => LayoutBuilder(
                   builder: (context, box) => Column(

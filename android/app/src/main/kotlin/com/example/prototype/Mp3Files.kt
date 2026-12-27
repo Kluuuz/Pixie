@@ -8,8 +8,8 @@ import android.os.Environment
 import android.provider.MediaStore.Audio.Media
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 
 // One decoder per job. Keep blocking codec and storage calls off the playback threads.
@@ -21,12 +21,15 @@ class Mp3Files(private val context: Context) {
     private var outputDone = false
     private var rate = 0
     private var channels = 0
+    // Reuse storage between codec calls. Only the returned bytes cross the channel.
+    private val pcm = ByteArray(65536)
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         worker.execute {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             try {
                 val value: Any? = when (call.method) {
+                    "availableBytes" -> context.cacheDir.usableSpace
                     "decode" -> {
                         val source = MediaExtractor().also { extractor = it }
                         source.setDataSource(call.arguments as String)
@@ -57,7 +60,7 @@ class Mp3Files(private val context: Context) {
                 result.success(value)
             } catch (e: Exception) {
                 release()
-                result.error(call.method, null, null)
+                result.error(if (e is IOException && call.method == "publish") "storage" else call.method, null, null)
             }
         }
     }
@@ -66,9 +69,10 @@ class Mp3Files(private val context: Context) {
         val codec = decoder!!
         val source = extractor!!
         val info = MediaCodec.BufferInfo()
-        val data = ByteArrayOutputStream()
+        var data = pcm
+        var size = 0
         var stalls = 0
-        while (!outputDone && data.size() < 65536) {
+        while (!outputDone && size < pcm.size) {
             if (!inputDone) {
                 val slot = codec.dequeueInputBuffer(5000)
                 if (slot >= 0) {
@@ -94,14 +98,17 @@ class Mp3Files(private val context: Context) {
                     format.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_16BIT)
                 rate = sampleRate
                 channels = count
-                val bytes = ByteArray(info.size)
-                codec.getOutputBuffer(slot)!!.get(bytes)
-                data.write(bytes)
+                check(info.size % (channels * 2) == 0)
+                val output = codec.getOutputBuffer(slot)!!
+                if (size + info.size > data.size) data = data.copyOf(size + info.size)
+                output.get(data, size, info.size)
+                size += info.size
             }
             codec.releaseOutputBuffer(slot, false)
             outputDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
         }
-        return mapOf("data" to data.toByteArray(), "rate" to rate, "channels" to channels)
+        return mapOf("data" to (if (size == data.size) data else data.copyOf(size)),
+            "rate" to rate, "channels" to channels)
     }
 
     private fun release() {
