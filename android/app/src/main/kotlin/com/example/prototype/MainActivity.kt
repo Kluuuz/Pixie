@@ -62,7 +62,14 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pixie/mp3").setMethodCallHandler { call, result ->
-            if (call.method != "prepare") {
+            if (call.method == "youtube") {
+                YoutubeTransfer.start(applicationContext, call.arguments as String, result)
+            } else if (call.method == "youtubeProgress") {
+                result.success(YoutubeTransfer.progress())
+            } else if (call.method == "cancelYoutube") {
+                YoutubeTransfer.cancel()
+                result.success(null)
+            } else if (call.method != "prepare") {
                 mp3.value.handle(call, result)
             } else if (Build.VERSION.SDK_INT >= 29 ||
                 checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {

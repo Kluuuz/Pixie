@@ -1,10 +1,38 @@
+import java.net.URI
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Override the wrapper's 2025 extractor at build time. Never fetch code on the phone.
+val extractorVersion = "2026.12.12"
+val extractorDigest = "64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf"
+val extractorRes = layout.buildDirectory.dir("generated/pixieExtractor/res")
+val bundleExtractor by tasks.registering {
+    inputs.property("version", extractorVersion)
+    inputs.property("digest", extractorDigest)
+    val binary = extractorRes.map { it.file("raw/ytdlp") }
+    outputs.file(binary)
+    doLast {
+        val target = binary.get().asFile
+        target.parentFile.mkdirs()
+        val url = "https://github.com/yt-dlp/yt-dlp/releases/download/$extractorVersion/yt-dlp"
+        val bytes = URI(url).toURL().openStream().use { it.readBytes() }
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        check(hash == extractorDigest) { "yt-dlp checksum mismatch" }
+        target.writeBytes(bytes)
+    }
+}
+tasks.named("preBuild") { dependsOn(bundleExtractor) }
+
 android {
+    sourceSets["main"].res.srcDir(extractorRes.get().asFile)
+    packaging.jniLibs.useLegacyPackaging = true
+    packaging.jniLibs.keepDebugSymbols += "**/libpython.zip.so"
+    packaging.jniLibs.excludes += "lib/x86/**"
     namespace = "com.example.prototype"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
@@ -51,4 +79,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
 }
