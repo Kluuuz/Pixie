@@ -14,7 +14,7 @@ Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Chec
 | 4. Pixel interface | Implemented | Startup screen, Home, All Songs, Downloads, search, favorites, listening history, playlists, Up next, song actions, filters, mini player and expanded player | Check compact rows, large text and scrolling on Android 13 hardware. |
 | 5. Release verification | A70 manual pass and conversion profiling | Emulator release checks, simulated libraries, A70 scrolling and conversion samples, and installed release hash verification | Check audible output, sustained use, power and performance on a second device. |
 | 6. Library and playback enhancements | Implemented | Album, artist and folder browsing, saved sorting, paused session restoration, sleep timer, playlist ordering and custom covers | Verify Android image picking and restoration across process restarts on a phone. |
-| 7. YouTube to MP3 | Faster lookup on A70, idle notice removed | WP6NWLn02rw reached decoding in 23 seconds using JS-free lookup. | Check the revised screen, fallback, timeout, storage and frame times on the A70. |
+| 7. YouTube to MP3 | Release restored on A70 | Verified the Downloads form after replacing the old profile APK. WP6NWLn02rw reached decoding in 23 seconds using JS-free lookup. | Check fallback, timeout, storage and frame times on the A70. |
 
 Implemented means the feature is in the project. Physical verification remains open wherever listed. See [release measurements](PHASE5.md) and [Flutter tests](test/widget_test.dart) for evidence.
 
@@ -53,6 +53,10 @@ Implemented means the feature is in the project. Physical verification remains o
 Local video conversion and additional download sources remain deferred.
 
 ## Update log
+
+### 2026-12-28 — Restored Downloads on the A70
+
+The installed APK matched the December 23 app-profile.apk by SHA-256 (BB5E6179…70CD2C). Its ARM64 binary contained Coming soon. All three ABIs of the December 28 release from feature/mp3-converter contained Convert to MP3 and Finding audio. The constructor and playback resource checks passed. Updated in place with adb install -r. The installed SHA-256 matched the release (92D984451AA95B5E1CC5B273F2F3B6ECECBD2991F148E292860A5643438B11B0). Opened Downloads and verified Paste link, Convert to MP3 and the revised footer. Four MP3s were present in Music/Pixie. Android recorded a fresh install at 22:16:53 before the 22:19:21 update. Prior private state recovery and a new conversion were unverified.
 
 ### 2026-12-28 — Downloads footer
 
