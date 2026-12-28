@@ -205,7 +205,8 @@ Future<String> _convert(
     await directory.create();
     if (cancelled) return 'Cancelled';
     updates.send('Preparing downloader…');
-    var previous = -2;
+    final lookup = Stopwatch()..start();
+    String? lastStatus;
     var polling = false;
     monitor = Timer.periodic(const Duration(milliseconds: 300), (_) async {
       if (polling ||
@@ -216,9 +217,12 @@ Future<String> _convert(
       polling = true;
       try {
         final p = await _channel.invokeMethod<int>('youtubeProgress');
-        if (monitor != null && p != null && p >= -1 && p != previous) {
-          previous = p;
-          updates.send(p == -1 ? 'Finding audio…' : ('Downloading', p));
+        if (monitor != null && p != null && p != -2) {
+          final status = lookupStatus(p, lookup.elapsed);
+          if (status != lastStatus) {
+            lastStatus = status;
+            updates.send(p < 0 ? status : ('Downloading', p));
+          }
         }
       } on PlatformException {
         // The transfer result is authoritative.
@@ -266,6 +270,9 @@ Future<String> _convert(
     return 'Saved to Music/Pixie/$name';
   } catch (error, stack) {
     if (cancelled) return 'Cancelled';
+    if (error is PlatformException && error.code == 'lookup_timeout') {
+      return 'Audio lookup timed out. Check your connection and try again.';
+    }
     if (error is PlatformException && error.code == 'denied') {
       return 'YouTube denied this download. No MP3 was saved. Try again later.';
     }
@@ -301,6 +308,12 @@ int conversionSpace(int inputBytes, int? seconds) {
   return (inputBytes > encoded ? inputBytes : encoded) +
       encoded +
       4 * 1024 * 1024;
+}
+
+String lookupStatus(int progress, Duration elapsed) {
+  if (progress >= 0) return 'Downloading $progress%';
+  final stage = progress == -3 ? 'Trying another audio source' : 'Finding audio';
+  return '$stage… ${elapsed.inSeconds}s';
 }
 
 Future<void> _encode(
@@ -539,13 +552,13 @@ class Downloads extends StatelessWidget {
               ),
             ),
           ),
-        const SizedBox(height: 18),
-        Text(
-          job.running
-              ? 'Keep Pixie open. You can switch tabs.'
-              : 'Only download videos you own or have permission to use.',
-          style: const TextStyle(color: lavender, height: 1.6, fontSize: 12),
-        ),
+        if (job.running) ...[
+          const SizedBox(height: 18),
+          const Text(
+            'Keep Pixie open. You can switch tabs.',
+            style: TextStyle(color: lavender, height: 1.6, fontSize: 12),
+          ),
+        ],
       ],
     ),
   );

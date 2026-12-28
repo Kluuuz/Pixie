@@ -9,6 +9,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:prototype/collection.dart';
 import 'package:prototype/media_handler.dart';
 import 'package:prototype/main.dart' show MyApp;
+import 'package:prototype/pages/downloads.dart';
 import 'package:prototype/pages/loading.dart';
 import 'package:prototype/pages/home.dart';
 import 'package:prototype/player.dart';
@@ -1498,6 +1499,18 @@ void main() {
     await tester.tap(find.text('Home'));
     await tester.pumpAndSettle();
     await openSongs(tester);
+    expect(tester.state<ScrollableState>(list).position.pixels, 300 * height);
+    await tester.tap(find.text('Downloads'));
+    await tester.pumpAndSettle();
+    final conversion = tester.widget<Downloads>(find.byType(Downloads)).job;
+    await openSongs(tester);
+    // Exercise the same ChangeNotifier used by progress updates, offline.
+    final row = tester.widget<Text>(find.text('Track 300'));
+    for (var i = 0; i < 10; i++) {
+      conversion.edit('draft $i');
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    expect(tester.widget<Text>(find.text('Track 300')), same(row));
     expect(tester.state<ScrollableState>(list).position.pixels, 300 * height);
     await tester.fling(list, const Offset(0, -500), 6000);
     await tester.pumpAndSettle();

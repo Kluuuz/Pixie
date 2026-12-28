@@ -6,6 +6,8 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
 import java.io.File
+import java.util.Timer
+import kotlin.concurrent.schedule
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
@@ -14,6 +16,7 @@ internal object YoutubeTransfer {
     private class Job(val key: String) {
         @Volatile var percent = -2
         @Volatile var cancelled = false
+        @Volatile var timedOut = false
     }
     private val active = AtomicReference<Job?>()
     private val worker = Executors.newSingleThreadExecutor()
@@ -23,6 +26,10 @@ internal object YoutubeTransfer {
     fun cancel() {
         val job = active.get() ?: return
         job.cancelled = true
+        stop(job)
+    }
+
+    private fun stop(job: Job) {
         // Process teardown can block, and the process may still be starting.
         Thread {
             while (active.get() === job) {
@@ -51,7 +58,7 @@ internal object YoutubeTransfer {
                 if (job.cancelled) return@execute result.error("cancelled", null, null)
                 val limit = (context.cacheDir.usableSpace - 8L * 1024 * 1024) / 2
                 if (limit <= 0) return@execute result.error("storage", null, null)
-                val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$id")
+                fun request() = YoutubeDLRequest("https://www.youtube.com/watch?v=$id")
                     .addOption("--ignore-config")
                     .addOption("--no-playlist")
                     .addOption("--no-simulate")
@@ -66,11 +73,38 @@ internal object YoutubeTransfer {
                     .addOption("--newline")
                     .addOption("--progress-delta", "0.25")
                     .addOption("--print", "before_dl:PIXIE:%(.{title,duration,filesize})j")
-                    .addOption("-f", "bestaudio[ext=m4a]/bestaudio[ext=webm]")
+                    // LAME accepts mono or stereo. Prefer YouTube's stereo AAC
+                    // even when a higher-bitrate surround track is available.
+                    .addOption("-f", "140/bestaudio[ext=m4a][audio_channels<=?2]/bestaudio[ext=webm][audio_channels<=?2]")
                     .addOption("-o", File(folder, "audio.%(ext)s").absolutePath)
-                val response = YoutubeDL.execute(request, job.key, false) { percent, _, _ ->
-                    if (percent >= 0) job.percent = percent.toInt().coerceIn(0, 100)
+                val timer = Timer("Pixie lookup", true)
+                timer.schedule(240_000L) {
+                    if (job.percent < 0 && active.get() === job) {
+                        job.timedOut = true
+                        stop(job)
+                    }
                 }
+                fun download(options: YoutubeDLRequest) =
+                    YoutubeDL.execute(options, job.key, false) { percent, _, line ->
+                        if (percent >= 0) job.percent = percent.toInt().coerceIn(0, 100)
+                        else if (line.startsWith("PIXIE:")) job.percent = 0
+                    }
+                val response = try {
+                    // Try yt-dlp's JS-free client before running QuickJS on slower phones.
+                    download(request().addOption("--extractor-args", "youtube:player_client=visionos")
+                        .addOption("--no-js-runtimes")
+                        .addOption("--extractor-retries", 0))
+                } catch (e: Exception) {
+                    val message = e.message.orEmpty()
+                    if (job.cancelled || job.timedOut || job.percent >= 0 ||
+                        "HTTP Error 429" in message || "No space" in message ||
+                        "resolve" in message) throw e
+                    job.percent = -3
+                    download(request())
+                } finally {
+                    timer.cancel()
+                }
+                if (job.timedOut) return@execute result.error("lookup_timeout", null, null)
                 val info = JSONObject(response.out.lineSequence().first { it.startsWith("PIXIE:") }.drop(6))
                 val input = listOf("audio.m4a", "audio.webm").map { File(folder, it) }
                     .singleOrNull { it.isFile && it.length() > 0 }
@@ -83,10 +117,14 @@ internal object YoutubeTransfer {
                     result.success(mapOf("path" to input.path, "title" to info.getString("title"),
                         "seconds" to info.optInt("duration", 0)))
                 }
+            } catch (e: LinkageError) {
+                android.util.Log.e("YoutubeTransfer", "Downloader unavailable", e)
+                result.error(if (job.cancelled) "cancelled" else "transfer", null, null)
             } catch (e: Exception) {
                 val message = e.message.orEmpty()
                 val code = when {
                     job.cancelled -> "cancelled"
+                    job.timedOut -> "lookup_timeout"
                     "HTTP Error 429" in message -> "limited"
                     "HTTP Error 403" in message || "HTTP Error 401" in message -> "denied"
                     "No space" in message -> "storage"
