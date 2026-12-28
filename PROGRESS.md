@@ -14,7 +14,7 @@ Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Chec
 | 4. Pixel interface | Implemented | Startup screen, Home, All Songs, Downloads, search, favorites, listening history, playlists, Up next, song actions, filters, mini player and expanded player | Check compact rows, large text and scrolling on Android 13 hardware. |
 | 5. Release verification | A70 manual pass and conversion profiling | Emulator release checks, simulated libraries, A70 scrolling and conversion samples, and installed release hash verification | Check audible output, sustained use, power and performance on a second device. |
 | 6. Library and playback enhancements | Implemented | Album, artist and folder browsing, saved sorting, paused session restoration, sleep timer, playlist ordering and custom covers | Verify Android image picking and restoration across process restarts on a phone. |
-| 7. YouTube to MP3 | Faster lookup on A70 | WP6NWLn02rw reached decoding in 23 seconds using JS-free lookup. | Exercise fallback, timeout, storage and frame times on the A70. |
+| 7. YouTube to MP3 | Faster lookup on A70, idle notice removed | WP6NWLn02rw reached decoding in 23 seconds using JS-free lookup. | Check the revised screen, fallback, timeout, storage and frame times on the A70. |
 
 Implemented means the feature is in the project. Physical verification remains open wherever listed. See [release measurements](PHASE5.md) and [Flutter tests](test/widget_test.dart) for evidence.
 
@@ -53,6 +53,10 @@ Implemented means the feature is in the project. Physical verification remains o
 Local video conversion and additional download sources remain deferred.
 
 ## Update log
+
+### 2026-12-28 — Downloads footer
+
+Removed the permission reminder and its spacing when Downloads is idle. The keep-open hint appears during conversion. All 61 tests in downloads_test.dart and widget_test.dart passed, including the large library case. Device layout verification is pending.
 
 ### 2026-12-28 — Finding audio on the A70
 

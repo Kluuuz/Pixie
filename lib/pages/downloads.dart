@@ -552,13 +552,13 @@ class Downloads extends StatelessWidget {
               ),
             ),
           ),
-        const SizedBox(height: 18),
-        Text(
-          job.running
-              ? 'Keep Pixie open. You can switch tabs.'
-              : 'Only download videos you own or have permission to use.',
-          style: const TextStyle(color: lavender, height: 1.6, fontSize: 12),
-        ),
+        if (job.running) ...[
+          const SizedBox(height: 18),
+          const Text(
+            'Keep Pixie open. You can switch tabs.',
+            style: TextStyle(color: lavender, height: 1.6, fontSize: 12),
+          ),
+        ],
       ],
     ),
   );
