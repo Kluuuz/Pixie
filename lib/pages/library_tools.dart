@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../player.dart';
 import 'pixel_art.dart';
+import 'type.dart';
 
 enum SongSort {
   title('Title'),
@@ -80,7 +81,7 @@ Future<SongGroup?> pickGroup(
     builder: (context) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(type.label, style: const TextStyle(color: rose, fontSize: 18)),
+        Text(type.label, style: heading.copyWith(color: rose)),
         const SizedBox(height: 12),
         Flexible(
           child: ListView.builder(

@@ -27,7 +27,11 @@ flutter:
     - assets/branding/pixie.png
     - assets/branding/create_playlist.png
     - assets/icons/song_more.png
+    - fonts/Jersey10-OFL.txt
   fonts:
+    - family: Jersey10
+      fonts:
+        - asset: fonts/Jersey10-Regular.ttf
     - family: PixelatedElegance
       fonts:
         - asset: fonts/PixelatedEleganceRegular-ovawB.ttf

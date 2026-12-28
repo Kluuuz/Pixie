@@ -15,6 +15,7 @@ import 'library_tools.dart';
 import 'navigation.dart';
 import 'now_playing.dart';
 import 'pixel_art.dart';
+import 'type.dart';
 import 'selection.dart';
 import 'song_actions.dart';
 
@@ -417,7 +418,7 @@ class _HomeState extends State<MyHomePage> {
             scrollable: true,
             content: Text(
               'Remove “$name” from your playlists? All songs will stay on this device.',
-              style: const TextStyle(height: 1.5),
+              style: const TextStyle(height: 1.25),
             ),
             actions: [
               TextButton(
@@ -619,12 +620,12 @@ class _HomeState extends State<MyHomePage> {
           padding: const EdgeInsets.all(24),
           child: Column(
             children: [
-              const Icon(Icons.library_music, size: 52, color: lavender),
+              const PixelIcon('note', size: 48, color: lavender, shadow: true),
               const SizedBox(height: 20),
               Text(
                 message,
                 textAlign: TextAlign.center,
-                style: const TextStyle(height: 1.6),
+                style: const TextStyle(height: 1.3),
               ),
               const SizedBox(height: 18),
               if (problem == null && all.isNotEmpty)
@@ -683,7 +684,7 @@ class _HomeState extends State<MyHomePage> {
               playlists.count(name) == 1
                   ? '1 song'
                   : '${playlists.count(name)} songs',
-              style: const TextStyle(fontSize: 12, color: lavender),
+              style: const TextStyle(fontSize: 17, color: lavender),
             ),
             trailing: playlistMenu(name),
             onTap: () => browse(named: name),
@@ -695,11 +696,13 @@ class _HomeState extends State<MyHomePage> {
     final scaler = MediaQuery.textScalerOf(context);
     // Skip directly to distant rows at standard sizes. Let enlarged text
     // determine its own height rather than clipping it to a fixed extent.
-    final fixedHeight = scaler.scale(14) <= 16 && scaler.scale(11) <= 13;
+    final fixedHeight =
+        scaler.scale(trackTitle.fontSize!) <= 23 &&
+        scaler.scale(trackArtist.fontSize!) <= 20;
     final showDuration =
         !sortable &&
         MediaQuery.sizeOf(context).width >= 360 &&
-        scaler.scale(12) <= 16;
+        scaler.scale(17) <= 20;
     const rowHeight = 54.0;
     Widget buildRow(BuildContext context, int index) {
       final song = results[index];
@@ -721,6 +724,7 @@ class _HomeState extends State<MyHomePage> {
                     song,
                     size: 40,
                     selected: selected,
+                    preserveTitleEnd: true,
                   ),
                 ),
                 if (showDuration && song.duration > 0)
@@ -728,7 +732,7 @@ class _HomeState extends State<MyHomePage> {
                     padding: const EdgeInsets.only(left: 8),
                     child: Text(
                       stamp(song.duration),
-                      style: const TextStyle(fontSize: 12, color: lavender),
+                      style: const TextStyle(fontSize: 17, color: lavender),
                     ),
                   ),
                 IconButton(
@@ -789,14 +793,14 @@ class _HomeState extends State<MyHomePage> {
                             : all.length == 1
                             ? (results.isEmpty ? '0 tracks' : '1 track')
                             : '${results.length} of ${all.length} tracks',
-                        style: const TextStyle(fontSize: 12, color: lavender),
+                        style: const TextStyle(fontSize: 17, color: lavender),
                       ),
                       if (sortable)
                         const Text(
                           'Drag to reorder',
                           style: TextStyle(
-                            fontSize: 11,
-                            height: 1.6,
+                            fontSize: 16,
+                            height: 1.2,
                             color: lavender,
                           ),
                         ),
@@ -843,7 +847,7 @@ class _HomeState extends State<MyHomePage> {
                       ? 'Tap a heart to save a song here.'
                       : 'Play a song to start this playlist.',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(height: 1.6),
+                  style: const TextStyle(height: 1.3),
                 ),
               ),
             ),
@@ -929,7 +933,7 @@ class _HomeState extends State<MyHomePage> {
                   ? TextField(
                       controller: search,
                       autofocus: true,
-                      style: const TextStyle(fontSize: 16, color: Colors.white),
+                      style: trackTitle,
                       onChanged: (_) => setState(updateResults),
                       decoration: const InputDecoration(
                         hintText: 'Song or artist',
@@ -937,11 +941,16 @@ class _HomeState extends State<MyHomePage> {
                         border: InputBorder.none,
                       ),
                     )
-                  : Text(
+                  : browsing
+                  ? Text(
                       playlist ?? group?.name ?? shelf?.label ?? 'Pixie',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 22, color: Colors.white),
+                      style: heading,
+                    )
+                  : const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Pixie', style: heading),
                     ),
               actions: [
                 if (!searching &&
@@ -1049,7 +1058,13 @@ class Controls extends StatelessWidget {
   Widget build(BuildContext context) {
     final audio = player.audio;
     final song = player.track!;
-    final compact = MediaQuery.sizeOf(context).width < 355;
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 355;
+    // Reserve space for artwork, the expand icon and three 48dp buttons.
+    final labelWidth = width - 20 - (compact ? 36 : 44) - 10 - 20 - 3 * 48;
+    final stackControls =
+        labelWidth <
+        MediaQuery.textScalerOf(context).scale(trackTitle.fontSize!) * 5.5;
     return Material(
       color: const Color(0xff26084a),
       child: DecoratedBox(
@@ -1064,9 +1079,12 @@ class Controls extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
+              Flex(
+                direction: stackControls ? Axis.vertical : Axis.horizontal,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
+                  Flexible(
+                    flex: stackControls ? 0 : 1,
                     child: InkWell(
                       onTap: expand,
                       child: Row(
@@ -1087,75 +1105,84 @@ class Controls extends StatelessWidget {
                       ),
                     ),
                   ),
-                  IconButton(
-                    tooltip: 'Previous',
-                    padding: EdgeInsets.zero,
-                    onPressed: player.hasPrevious && !player.loading
-                        ? player.previous
-                        : null,
-                    icon: Transform.flip(
-                      flipX: true,
-                      child: PixelIcon(
-                        'next',
-                        size: 21,
-                        color: player.hasPrevious
-                            ? lavender
-                            : const Color(0xff967aae),
-                      ),
-                    ),
-                  ),
-                  if (player.loading)
-                    const SizedBox.square(
-                      dimension: 48,
-                      child: Center(
-                        child: SizedBox.square(
-                          dimension: 24,
-                          child: CircularProgressIndicator(
-                            color: rose,
-                            strokeWidth: 3,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    mainAxisSize: stackControls
+                        ? MainAxisSize.max
+                        : MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Previous',
+                        padding: EdgeInsets.zero,
+                        onPressed: player.hasPrevious && !player.loading
+                            ? player.previous
+                            : null,
+                        icon: Transform.flip(
+                          flipX: true,
+                          child: PixelIcon(
+                            'next',
+                            size: 21,
+                            color: player.hasPrevious
+                                ? lavender
+                                : const Color(0xff967aae),
                           ),
                         ),
                       ),
-                    )
-                  else if (player.failed)
-                    TextButton(
-                      onPressed: player.toggle,
-                      child: const Text('Retry'),
-                    )
-                  else
-                    StreamBuilder<PlayerState>(
-                      stream: audio.playerStateStream,
-                      initialData: audio.playerState,
-                      builder: (context, snapshot) {
-                        final state = snapshot.requireData;
-                        final playing =
-                            state.playing &&
-                            state.processingState != ProcessingState.completed;
-                        return IconButton(
-                          tooltip: playing ? 'Pause' : 'Play',
-                          onPressed: player.toggle,
-                          padding: EdgeInsets.zero,
-                          icon: PixelIcon(
-                            playing ? 'pause' : 'play',
-                            color: rose,
-                            size: 36,
+                      if (player.loading)
+                        const SizedBox.square(
+                          dimension: 48,
+                          child: Center(
+                            child: SizedBox.square(
+                              dimension: 24,
+                              child: CircularProgressIndicator(
+                                color: rose,
+                                strokeWidth: 3,
+                              ),
+                            ),
                           ),
-                        );
-                      },
-                    ),
-                  IconButton(
-                    tooltip: 'Next',
-                    padding: EdgeInsets.zero,
-                    onPressed: player.hasNext && !player.loading
-                        ? player.next
-                        : null,
-                    icon: PixelIcon(
-                      'next',
-                      size: 21,
-                      color: player.hasNext
-                          ? lavender
-                          : const Color(0xff967aae),
-                    ),
+                        )
+                      else if (player.failed)
+                        TextButton(
+                          onPressed: player.toggle,
+                          child: const Text('Retry'),
+                        )
+                      else
+                        StreamBuilder<PlayerState>(
+                          stream: audio.playerStateStream,
+                          initialData: audio.playerState,
+                          builder: (context, snapshot) {
+                            final state = snapshot.requireData;
+                            final playing =
+                                state.playing &&
+                                state.processingState !=
+                                    ProcessingState.completed;
+                            return IconButton(
+                              tooltip: playing ? 'Pause' : 'Play',
+                              onPressed: player.toggle,
+                              padding: EdgeInsets.zero,
+                              icon: PixelIcon(
+                                playing ? 'pause' : 'play',
+                                color: rose,
+                                size: 36,
+                              ),
+                            );
+                          },
+                        ),
+                      IconButton(
+                        tooltip: 'Next',
+                        padding: EdgeInsets.zero,
+                        onPressed: player.hasNext && !player.loading
+                            ? player.next
+                            : null,
+                        icon: PixelIcon(
+                          'next',
+                          size: 21,
+                          color: player.hasNext
+                              ? lavender
+                              : const Color(0xff967aae),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

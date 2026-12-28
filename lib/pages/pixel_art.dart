@@ -13,7 +13,7 @@ const plum = Color(0xff300957);
 const sky = LinearGradient(
   begin: Alignment(-1, -.5),
   end: Alignment(1, .45),
-  colors: [Color(0xff290053), Color(0xff432477), Color(0xff6955a0)],
+  colors: [Color(0xff290053), Color(0xff432477), Color(0xff523b87)],
 );
 
 class Cover extends StatelessWidget {
@@ -47,15 +47,13 @@ class Cover extends StatelessWidget {
         key: ValueKey(song.uri),
         future: _thumbnail(context),
         builder: (context, snapshot) {
-          final fallback = Landscape(
-            song.title.codeUnits.fold<int>(0, (a, b) => a + b) % 3,
-          );
-          if (!snapshot.hasData) return fallback;
+          Widget fallback() => Landscape(song.title.hashCode % 3);
+          if (!snapshot.hasData) return fallback();
           return Image.memory(
             snapshot.data!,
             fit: BoxFit.cover,
             cacheWidth: 160,
-            errorBuilder: (_, _, _) => fallback,
+            errorBuilder: (_, _, _) => fallback(),
           );
         },
       ),

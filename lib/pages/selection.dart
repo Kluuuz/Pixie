@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../collection.dart';
 import '../player.dart';
 import 'pixel_art.dart';
+import 'type.dart';
 
 class SelectionHeader extends StatelessWidget {
   const SelectionHeader({
@@ -38,30 +39,28 @@ class SelectionHeader extends StatelessWidget {
               gradient: LinearGradient(
                 colors: [Color(0xff300665), Color(0xff614494)],
               ),
-              border: Border.symmetric(
-                horizontal: BorderSide(color: Color(0xff974ee4), width: 2),
+              border: Border(
+                top: BorderSide(color: Color(0xff974ee4), width: 2),
+                bottom: BorderSide(color: Color(0xffb589ff), width: 2),
               ),
             ),
-            padding: const EdgeInsets.fromLTRB(16, 18, 18, 18),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             child: Row(
               children: [
                 const _Record(),
-                const SizedBox(width: 16),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          hasHistory ? 'Welcome back!' : 'Welcome to Pixie!',
-                          style: const TextStyle(fontSize: 20),
-                        ),
+                      Text(
+                        hasHistory ? 'Welcome back!' : 'Welcome to Pixie!',
+                        style: heading,
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 8),
                       Text(
                         hasHistory ? 'Most played' : 'Start listening',
-                        style: const TextStyle(fontSize: 12, color: lavender),
+                        style: const TextStyle(fontSize: 17, color: lavender),
                       ),
                       const SizedBox(height: 6),
                       TrackLabel(history, featured, size: 44),
@@ -89,15 +88,15 @@ class SelectionHeader extends StatelessWidget {
                   ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             if (favorites.isEmpty)
               const Padding(
                 padding: EdgeInsets.only(bottom: 6),
                 child: Text(
                   'Tap a heart to save a song here.',
                   style: TextStyle(
-                    fontSize: 13,
-                    height: 1.5,
+                    fontSize: 18,
+                    height: 1.2,
                     color: Color(0xffe2d3ff),
                   ),
                 ),
@@ -106,15 +105,15 @@ class SelectionHeader extends StatelessWidget {
               LayoutBuilder(
                 builder: (context, box) {
                   final columns =
-                      box.maxWidth < 300 ||
-                          MediaQuery.textScalerOf(context).scale(14) > 19
+                      box.maxWidth < 324 ||
+                          MediaQuery.textScalerOf(context).scale(20) > 24
                       ? 1
                       : 2;
                   return Wrap(
                     spacing: 14,
                     runSpacing: 14,
                     children: [
-                      for (final song in favorites.take(4))
+                      for (final song in favorites.take(columns * 2))
                         SizedBox(
                           width: (box.maxWidth - (columns - 1) * 14) / columns,
                           child: InkWell(
@@ -190,7 +189,7 @@ class SelectionHeader extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 9),
+                              const SizedBox(height: 8),
                               Text(
                                 switch (shelf) {
                                   null => 'Create',
@@ -201,10 +200,9 @@ class SelectionHeader extends StatelessWidget {
                                     ? 'Create playlist'
                                     : null,
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  height: 1.4,
-                                ),
+                                style: tabLabel,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ],
                           ),
@@ -227,9 +225,7 @@ class SectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Row(
     children: [
-      Flexible(
-        child: Text(text, style: const TextStyle(fontSize: 21, height: 1.4)),
-      ),
+      Flexible(child: Text(text, style: heading)),
       const SizedBox(width: 10),
       PixelIcon(
         icon,
@@ -248,11 +244,13 @@ class TrackLabel extends StatelessWidget {
     super.key,
     this.size = 54,
     this.selected = false,
+    this.preserveTitleEnd = false,
   });
   final ListeningHistory history;
   final Track song;
   final double size;
   final bool selected;
+  final bool preserveTitleEnd;
   @override
   Widget build(BuildContext context) => Row(
     children: [
@@ -263,24 +261,21 @@ class TrackLabel extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              song.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: size >= 54 ? 16 : 14,
-                color: selected ? const Color(0xffffa8e0) : Colors.white,
+            if (preserveTitleEnd)
+              _LibraryTitle(song.title, selected)
+            else
+              Text(
+                song.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: trackTitle,
               ),
-            ),
-            const SizedBox(height: 5),
+            const SizedBox(height: 2),
             Text(
               song.artist,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: const Color(0xffe1d0fa),
-                fontSize: size >= 54 ? 12 : 11,
-              ),
+              style: trackArtist,
             ),
           ],
         ),
@@ -289,11 +284,114 @@ class TrackLabel extends StatelessWidget {
   );
 }
 
+// Only the scrolling library needs middle truncation. LayoutBuilder keeps
+// measurements local to mounted rows and out of the playback position stream.
+class _LibraryTitle extends StatelessWidget {
+  const _LibraryTitle(this.title, this.selected);
+  final String title;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = selected
+        ? trackTitle.copyWith(color: const Color(0xffffa8e0))
+        : trackTitle;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final scaler = MediaQuery.textScalerOf(context);
+        final width = box.maxWidth;
+        final label = _fitTitle(
+          title,
+          width,
+          DefaultTextStyle.of(context).style.merge(style),
+          scaler,
+          Directionality.of(context),
+        );
+        return Text(
+          label,
+          semanticsLabel: title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        );
+      },
+    );
+  }
+}
+
+// Reverse scrolling and returning from the player often display the same
+// names. Keep a few screens of labels, never the full library or TextPainters.
+final _labels =
+    <(String, double, TextStyle, TextScaler, TextDirection), String>{};
+
+String _fitTitle(
+  String title,
+  double width,
+  TextStyle style,
+  TextScaler scaler,
+  TextDirection direction,
+) {
+  if (title.isEmpty || title.length * scaler.scale(style.fontSize!) <= width) {
+    return title;
+  }
+  final key = (title, width, style, scaler, direction);
+  final cached = _labels[key];
+  if (cached != null) return cached;
+
+  final painter = TextPainter(
+    textDirection: direction,
+    textScaler: scaler,
+    maxLines: 1,
+    ellipsis: '\u2026',
+  );
+  bool fits(String text) {
+    painter.text = TextSpan(text: text, style: style);
+    painter.layout(maxWidth: width);
+    return !painter.didExceedMaxLines;
+  }
+
+  var label = title;
+  if (!fits(title)) {
+    final letters = title.characters;
+    // Cap work on large metadata while keeping whole grapheme clusters.
+    const limit = 256;
+    final prefix = letters.take(limit + 1).toList();
+    final suffix = prefix.length <= limit
+        ? prefix
+        : letters.takeLast(limit ~/ 2).toList();
+    var low = 0;
+    var high = prefix.length - 1;
+    label = '\u2026';
+    while (low < high) {
+      final count = (low + high + 1) ~/ 2;
+      final start = prefix.take((count + 1) ~/ 2).join();
+      final end = suffix.skip(suffix.length - count ~/ 2).join();
+      final candidate = '$start\u2026$end';
+      if (fits(candidate)) {
+        low = count;
+        label = candidate;
+      } else {
+        high = count - 1;
+      }
+    }
+  }
+  painter.dispose();
+  if (_labels.length >= 128) _labels.remove(_labels.keys.first);
+  _labels[key] = label;
+  return label;
+}
+
 class _Record extends StatelessWidget {
   const _Record();
   @override
   Widget build(BuildContext context) => SizedBox.square(
-    dimension: MediaQuery.sizeOf(context).width < 360 ? 78 : 112,
+    dimension: (MediaQuery.sizeOf(context).shortestSide * .26).clamp(
+      64.0,
+      MediaQuery.sizeOf(context).height < 680 ||
+              MediaQuery.textScalerOf(context).scale(19) > 23
+          ? 72.0
+          : 112.0,
+    ),
     child: Stack(
       alignment: Alignment.center,
       children: [

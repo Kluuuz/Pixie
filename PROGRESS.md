@@ -11,7 +11,7 @@ Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Chec
 | 1. Local playback | Implemented | Audio permission, local playback, pause, resume, seek and recovery from empty or unreadable libraries | Confirm audible offline playback and permission recovery on a phone. |
 | 2. Library and queue | Implemented | MediaStore discovery, saved filters, deduplication, automatic updates, manual indexing of Music and Download, previous, next and automatic advance | Check removable storage and changes to a large real library. |
 | 3. Background playback | Implemented | Shared queue and media session, foreground service, notification controls and reopening Now Playing without duplicating the player | Check physical headsets, interruptions and secured lock screens. |
-| 4. Pixel interface | Implemented | Startup screen, Home, All Songs, Downloads, search, favorites, listening history, playlists, Up next, song actions, filters, mini player and expanded player | Check compact rows, large text and scrolling on Android 13 hardware. |
+| 4. Pixel interface | Refined and tested | Two offline fonts, compact songs, adaptive artwork and favorites, stacked mini player controls, shared player and themed library tools | Check TalkBack, complex scripts and large text on the release with real covers and playback. |
 | 5. Release verification | A70 manual pass and conversion profiling | Emulator release checks, simulated libraries, A70 scrolling and conversion samples, and installed release hash verification | Check audible output, sustained use, power and performance on a second device. |
 | 6. Library and playback enhancements | Implemented | Album, artist and folder browsing, saved sorting, paused session restoration, sleep timer, playlist ordering and custom covers | Verify Android image picking and restoration across process restarts on a phone. |
 | 7. YouTube to MP3 | Release restored on A70 | Verified the Downloads form after replacing the old profile APK. WP6NWLn02rw reached decoding in 23 seconds using JS-free lookup. | Check fallback, timeout, storage and frame times on the A70. |
@@ -19,6 +19,9 @@ Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Chec
 Implemented means the feature is in the project. Physical verification remains open wherever listed. See [release measurements](PHASE5.md) and [Flutter tests](test/widget_test.dart) for evidence.
 
 ## Next checks
+
+- [ ] Verify the final UI on a phone with real music, album artwork, 1.5× text and TalkBack. Check initial scrolling with long names and repeat the performance comparison during offline playback.
+- [ ] Check startup, media controls, lock-screen playback, Downloads and background battery use on the final signed distribution build.
 
 ### Android downloader
 
@@ -53,6 +56,16 @@ Implemented means the feature is in the project. Physical verification remains o
 Local video conversion and additional download sources remain deferred.
 
 ## Update log
+
+### 2026-12-28 — Phone layout, typography and scrolling
+
+- Kept the pixel display font on headings, buttons and tabs. Bundled Jersey10 for metadata, forms and messages with its OFL license and system fallback. Applied shared styles to the library, players, filters, actions, menus, dialogs, navigation and Downloads. Darkened the gradient behind light text.
+- Kept standard rows at 54 logical pixels. Long library names keep their beginning and ending, including version labels, with full accessible text. Fixed the clipped app name at 320 × 600 and 1.5× text. Home shows two favorites with one column and four with two. Record and player art adapt to height and text scale. Transport buttons stack below the mini player details on narrow layouts.
+- Reviewed code, dependencies and bundled assets. Removed redundant sizing and repeated fallback artwork work. Title layout runs for mounted rows and reuses up to 128 labels. Preserved design sources, dynamic notification resources and conversion dependencies. No unused package or production asset was confirmed safe to drop.
+- Flutter analysis passed and 62 tests passed with bundled fonts loaded for widget checks. Covered title shortening and full semantics, 320 × 600 at 1.5× text, stacked controls, favorites reflow and access to the full list. Reviewed Flutter renders of Home, All Songs, compact and expanded playback. A separate measurement at 412 × 900 with 5,000 tracks and 200 playlists counted 13 hit-testable menus, 54-pixel rows and six playlist tiles on entry. Deep jumps, scroll retention and no track row rebuilds on download progress passed.
+- The [phone comparison](PHASE5.md) used 5,000 simulated long names on an Android 13 A70 with an isolated package. Repeat raster times varied. The first scroll showed increased UI work. Installed Pixie was left in place and the temporary package was removed. Real library scrolling, battery use, listening, secured lock screen, physical Bluetooth, TalkBack, downloads and long playback on the updated release remain open.
+- The universal Android release passed playback resources, downloader shrinker and APK v2 signature checks. It uses the existing development signing key. Size changed from 71,033,412 to 71,084,148 bytes (+50,736 bytes). The new font and license account for 29,039 compressed bytes. The distribution signing and phone checks remain pending.
+
 
 ### 2026-12-28 — Restored Downloads on the A70
 

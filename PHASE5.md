@@ -74,3 +74,21 @@ Compared ARM64 profile builds from the same app code using Impeller OpenGLES and
 Every captured raster frame in these trials exceeded budget. During the Impeller repeat drags with playback paused, the median layer-tree paint took 0.14 ms and the median GLES command encoding took 115.90 ms. This puts the sustained delay in rendering on this phone. The first opening and fast flings also produced UI spikes. Thumbnail reads and the library's mix of embedded versus fallback art were not measured, so their contribution remains open. One post-test profile PSS snapshot per renderer was 148,026 KiB for Impeller and 122,675 KiB for Skia.
 
 These were short automated gestures on one phone and one library. The alternate build was a profiling experiment, and the original release was reinstalled in place and verified by SHA-256. The temporary profile manifest change was reverted. Next, compare shared rasterized fallback art with the existing vector scenes on the A70, confirm the result with finger scrolling, and check another Android device before considering a renderer change for distribution.
+
+
+## Compact library and typography · 2026-12-28
+
+The Android 13 A70 ran two isolated ARM64 release builds with 5,000 generated tracks and identical long titles and fallback art. A temporary package opened All Songs directly, supplied a mock MediaStore response, and ran four linear 1,800 logical pixel scrolls in alternating directions at 750 ms each per sample. Flutter reported build and raster times. The installed player and personal library were separate. Removed the temporary package after testing.
+
+| Build | Sample | Frames | UI median / p95 (ms) | Raster median / p95 (ms) | Raster over 16.67 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Previous | First | 196 | 4.70 / 9.05 | 14.19 / 19.33 | 39 |
+| Updated | First | 186 | 5.19 / 15.20 | 16.23 / 17.89 | 60 |
+| Previous | Repeat 1 | 196 | 4.54 / 7.72 | 16.09 / 18.97 | 74 |
+| Updated | Repeat 1 | 196 | 4.59 / 8.33 | 15.58 / 18.36 | 51 |
+| Previous | Repeat 2 | 190 | 5.15 / 9.21 | 10.79 / 18.11 | 21 |
+| Updated | Repeat 2 | 194 | 4.78 / 7.59 | 15.92 / 18.60 | 48 |
+
+After scrolling, one dumpsys meminfo sample showed 125,042 KiB PSS before and 117,820 KiB after. The first harness tried to access a missing scroll state in an extra invocation. Both reported runs used a guard and finished all three samples without a logged exception. The harness used the scrolling changes under test before the final compact app title and unusually long metadata adjustments.
+
+The two repeat samples combined had 95/386 raster frames over budget before and 99/390 after. Variation between runs was large. The first pass took more UI time with long names. No sustained speedup or memory reduction is established. Test real album covers, playback, prolonged scrolling and power consumption separately.
