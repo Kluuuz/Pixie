@@ -7,6 +7,16 @@ import 'package:prototype/pages/downloads.dart';
 import 'package:prototype/youtube_audio.dart';
 
 void main() {
+  test('lookup shows elapsed time and distinguishes fallback from transfer', () {
+    expect(lookupStatus(-1, Duration.zero), 'Finding audio… 0s');
+    expect(lookupStatus(-1, const Duration(seconds: 8)), 'Finding audio… 8s');
+    expect(
+      lookupStatus(-3, const Duration(seconds: 31)),
+      'Trying another audio source… 31s',
+    );
+    expect(lookupStatus(0, const Duration(seconds: 32)), 'Downloading 0%');
+  });
+
   testWidgets(
     'cancel while preparing prevents a second submission or transfer',
     (tester) async {

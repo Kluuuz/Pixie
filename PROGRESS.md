@@ -14,13 +14,15 @@ Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Chec
 | 4. Pixel interface | Implemented | Startup screen, Home, All Songs, Downloads, search, favorites, listening history, playlists, Up next, song actions, filters, mini player and expanded player | Check compact rows, large text and scrolling on Android 13 hardware. |
 | 5. Release verification | A70 manual pass and conversion profiling | Emulator release checks, simulated libraries, A70 scrolling and conversion samples, and installed release hash verification | Check audible output, sustained use, power and performance on a second device. |
 | 6. Library and playback enhancements | Implemented | Album, artist and folder browsing, saved sorting, paused session restoration, sleep timer, playlist ordering and custom covers | Verify Android image picking and restoration across process restarts on a phone. |
-| 7. YouTube to MP3 | A70 release setup crash fixed | The A70 launched yt-dlp after unpacking. MP3 indexing and offline playback passed in the Android 17 emulator. | Check repeated conversions, storage and frame times on the A70. |
+| 7. YouTube to MP3 | Faster lookup on A70 | WP6NWLn02rw reached decoding in 23 seconds using JS-free lookup. | Exercise fallback, timeout, storage and frame times on the A70. |
 
 Implemented means the feature is in the project. Physical verification remains open wherever listed. See [release measurements](PHASE5.md) and [Flutter tests](test/widget_test.dart) for evidence.
 
 ## Next checks
 
 ### Android downloader
+
+- [ ] Force a fallback lookup and a four-minute lookup timeout. Check cancellation and retry in each stage.
 
 - [x] Verify the A70 release unpacks the downloader. Run [the constructor check](tool/check_downloader_release.ps1) after release builds.
 
@@ -51,6 +53,14 @@ Implemented means the feature is in the project. Physical verification remains o
 Local video conversion and additional download sources remain deferred.
 
 ## Update log
+
+### 2026-12-28 — Finding audio on the A70
+
+Both runs saved MP3s in Music/Pixie. Android indexed each at 323,526 ms and 5,176,423 bytes. The updated release finished by 21:55:52 and left the second file with a (1) suffix.
+
+Reproduced the static lookup screen on WP6NWLn02rw. QuickJS used 68 CPU seconds in one 69-second observation and the original build eventually completed. Try yt-dlp's visionOS client without JavaScript first, fall back once on eligible lookup errors, and request process cancellation after four minutes if still looking up audio. Reuse the progress poll to show elapsed seconds and a separate fallback message.
+
+Analysis and 61 Flutter tests passed including lookup status and large library coverage. Both release checks passed. Installed APK SHA-256 matched 20E9C3141C0F10579D6EE61D8163218A183D274F51E8EFCA6D9469ACE5804755. The same link submitted at 21:54:03 reached stereo decoding at 21:54:26. No physical frame timing, audible playback, forced fallback or timeout verification.
 
 ### 2026-12-28 — Itel A70 release crash
 
