@@ -66,7 +66,9 @@ internal object YoutubeTransfer {
                     .addOption("--newline")
                     .addOption("--progress-delta", "0.25")
                     .addOption("--print", "before_dl:PIXIE:%(.{title,duration,filesize})j")
-                    .addOption("-f", "bestaudio[ext=m4a]/bestaudio[ext=webm]")
+                    // LAME accepts mono or stereo. Prefer YouTube's stereo AAC
+                    // even when a higher-bitrate surround track is available.
+                    .addOption("-f", "140/bestaudio[ext=m4a][audio_channels<=?2]/bestaudio[ext=webm][audio_channels<=?2]")
                     .addOption("-o", File(folder, "audio.%(ext)s").absolutePath)
                 val response = YoutubeDL.execute(request, job.key, false) { percent, _, _ ->
                     if (percent >= 0) job.percent = percent.toInt().coerceIn(0, 100)
@@ -83,6 +85,9 @@ internal object YoutubeTransfer {
                     result.success(mapOf("path" to input.path, "title" to info.getString("title"),
                         "seconds" to info.optInt("duration", 0)))
                 }
+            } catch (e: LinkageError) {
+                android.util.Log.e("YoutubeTransfer", "Downloader unavailable", e)
+                result.error(if (job.cancelled) "cancelled" else "transfer", null, null)
             } catch (e: Exception) {
                 val message = e.message.orEmpty()
                 val code = when {

@@ -1,6 +1,6 @@
 # Pixie project progress
 
-Last updated 2026-12-27 · Android only · Flutter · Baseline commit `4dc8fba`
+Last updated 2026-12-28 · Android only · Flutter · Baseline commit `5466691`
 
 Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Check the working tree for newer changes. The phase table describes the current state. The log records how it changed.
 
@@ -14,21 +14,20 @@ Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Chec
 | 4. Pixel interface | Implemented | Startup screen, Home, All Songs, Downloads, search, favorites, listening history, playlists, Up next, song actions, filters, mini player and expanded player | Check compact rows, large text and scrolling on Android 13 hardware. |
 | 5. Release verification | A70 manual pass and conversion profiling | Emulator release checks, simulated libraries, A70 scrolling and conversion samples, and installed release hash verification | Check audible output, sustained use, power and performance on a second device. |
 | 6. Library and playback enhancements | Implemented | Album, artist and folder browsing, saved sorting, paused session restoration, sleep timer, playlist ordering and custom covers | Verify Android image picking and restoration across process restarts on a phone. |
-| 7. YouTube to MP3 | Android 403 unresolved | Standalone desktop yt-dlp completed the reported link. Pixie's existing downloader still fails it. | Prove the replacement on Android before changing production downloads. |
+| 7. YouTube to MP3 | A70 release setup crash fixed | The A70 launched yt-dlp after unpacking. MP3 indexing and offline playback passed in the Android 17 emulator. | Check repeated conversions, storage and frame times on the A70. |
 
 Implemented means the feature is in the project. Physical verification remains open wherever listed. See [release measurements](PHASE5.md) and [Flutter tests](test/widget_test.dart) for evidence.
 
 ## Next checks
 
-### Planned Android downloader trial
+### Android downloader
 
-1. Build an isolated Android test variant. Check [youtubedl-android](https://github.com/yausername/youtubedl-android) for compatibility with the tested yt-dlp and EJS versions, a supported Android JavaScript runtime, Flutter's minimum SDK and A70 ABI. Verify packaged versions on device. Keep runtime dependencies pinned and local. Avoid FFmpeg, a server, startup network calls and broad storage permissions.
-2. After submission only, run a single cancellable worker via the Pixie MP3 platform channel. Pass a validated single video ID, disable playlists, prefer M4A audio and let yt-dlp finish the transfer. Check space before writing to the job cache. Report throttled progress, cancel subprocesses and remove partial files on failure. Stop on persistent denial or rate limits.
-3. Hand the completed file to the existing MediaExtractor, MediaCodec and LAME pipeline. Publish once to Music/Pixie only after successful conversion. Keep the current release unchanged until tested.
-4. On A70 test the exact radio link, Sintel and Big Buck Bunny through completion and offline playback. Verify one indexed MP3 per job, duration, cancellation, offline recovery and low storage. Compare APK size, cold start, memory and scrolling during playback against PHASE5.md, then run analysis, tests, release build and packaged icon checks.
+- [x] Verify the A70 release unpacks the downloader. Run [the constructor check](tool/check_downloader_release.ps1) after release builds.
 
-- [x] Reproduce the reported radio link on desktop. Transfer returned 403 before encoding.
-- [ ] Verify a complete transfer before testing MP3 publication and playback on Android. Recheck Big Buck Bunny on device.
+- [x] Reproduce the original 403 and verify the same video through conversion and offline playback on the debug emulator.
+- [x] Convert Sintel and Big Buck Bunny on the A70 across two release builds. Cancel during audio lookup.
+- [ ] Repeat the full radio URL on the A70 release. Check cancellation during setup and transfer, low space, offline recovery and audible playback.
+- [ ] Compare startup, memory, battery and frame timings during a live transfer and encoding against PHASE5.md. Earlier controlled A70 results used the previous downloader.
 
 - [x] Verify a permitted public trailer on the Android 17 emulator, Music/Pixie indexing and offline playback.
 - [x] Exercise transfers with controlled full, short, interrupted, denied and rate-limited responses. Check resume offsets, cancellation and cleanup.
@@ -52,6 +51,26 @@ Implemented means the feature is in the project. Physical verification remains o
 Local video conversion and additional download sources remain deferred.
 
 ## Update log
+
+### 2026-12-28 — Itel A70 release crash
+
+On the first patched Android 13 release, Sintel completed (52,323 ms, 837,171 bytes). Cancelling Big Buck Bunny during lookup stopped the worker without publishing a partial file. Retrying selected six-channel AAC at 48 kHz and failed the mono/stereo decoder check. PID 8990 survived all three operations.
+
+The final release prefers AAC format 140 and filters known surround streams from fallback formats. Both build checks passed again. Installed and local APK SHA-256 matched D78D6235DED0BAD2A0F8CC6BBB68E7EAE681A43B1F3F44D69F1CEC34C308815B. Big Buck Bunny decoded as stereo and saved under Music/Pixie in PID 11524. MediaStore indexed both as audio/mpeg, including 596,584 ms and 9,545,350 bytes for Big Buck Bunny. Lookup took roughly two minutes and encoding about 2.5 minutes. Both files remain on the phone. No listening check, radio URL, offline recovery, low storage, fallback stream or frame timing test. Sintel and cancellation were not rerun after the format change.
+
+Three AndroidRuntime failures at 07:32–07:33 showed ExceptionInInitializerError during YoutubeDL.init. The previous release mapping identified j3 as AsiExtraField and vo as ExtraFieldUtils. R8 now retains the public no-argument constructors used reflectively by Commons Compress. The worker catches LinkageError and reports failure to Flutter. Added a release seeds check for AsiExtraField.
+
+Flutter analysis passed and all 60 tests passed including the 5,000-track case. Built the release using the project build directory for Java temporary files after a Windows access error. Installed in place on the A70. The R8 constructor check and all five playback resource checks passed.
+
+### 2026-12-28 — Android yt-dlp integration and APK verification
+
+Flutter analysis reported no issues and all 60 tests passed. The expanded 5,000-song, 200-playlist widget test switched through Downloads, then sent ten offline notifications through the conversion controller at 300 ms intervals. Track 300 retained its text widget and scroll offset. A fling moved the list with fewer than 40 song menus mounted. This tests rebuild isolation, not native download frame times.
+
+The December 27 implementation uses youtubedl-android 0.18.1, Python 3.12.11, QuickJS and checksum-pinned yt-dlp 2026.12.12 with EJS 0.9.0. Submission starts one background worker. Python ran at nice 10 and private no-backup storage measured 52 MiB after setup. Progress polling runs at most once per 300 ms and skips active scrolling. The MediaCodec and LAME path still yields during gestures. The old Dart transfer code remains outside the active path.
+
+On the Android 17 x86_64 debug emulator, the first submission for TWfvolD1z3w failed. Separate probes saw SSL record errors and HTTP 403. A second submission in Pixie downloaded 4,771,497 bytes. Switched tabs and issued scroll gestures while encoding. Music/Pixie received one 4,717,504-byte MP3, MediaStore reported 294,844 ms, All Songs showed 6 of 6 and the job cache was gone. With airplane mode on and Wi-Fi off the session played to 22,099 ms. No audible check. The final release adds an expected-size check and clearer setup and error messages after that debug run.
+
+Verified the 71,024,308-byte universal release APK (previously 56,717,691 bytes), v2 signature, five playback icons, Python and QuickJS for ARM64, ARMv7 and x86_64, and the full bundled extractor hash against Gradle. APK SHA-256 was 76BC491178152D7D665C6A45EB6061D40F1AFC80308AA754DD0FC7065EA9963F. This personal test build uses the existing debug signing key. No phone was attached. Release runtime, A70 scrolling frame times and sustained resource use remain unverified.
 
 ### 2026-12-27 — Standalone alternative succeeded on desktop
 
