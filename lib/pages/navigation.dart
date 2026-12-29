@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'pixel_art.dart';
+import 'type.dart';
 
 enum PixieTab {
   home('Home', 'home'),
@@ -62,7 +63,7 @@ class PixieNavigation extends StatelessWidget {
         child: InkWell(
           onTap: () => onSelect(tab),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -71,13 +72,12 @@ class PixieNavigation extends StatelessWidget {
                   color: selected ? rose : lavender,
                   size: 22,
                 ),
-                const SizedBox(height: 7),
+                const SizedBox(height: 6),
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
                     tab.label,
-                    style: TextStyle(
-                      fontSize: 12,
+                    style: tabLabel.copyWith(
                       color: selected ? Colors.white : lavender,
                     ),
                   ),

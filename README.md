@@ -122,3 +122,11 @@ Release builds and manual device observations are tracked in [`PROGRESS.md`](PRO
 ## 📱 APK
 
 Debug, profile and release APK builds can be created for Android devices with Flutter.
+
+### Android release signing
+
+Create a protected offline backup of the Pixie signing key. The Android project reads `pixie-release.p12` (PKCS12, alias `pixie-release`) and `keystore.password` from `~/.android/pixie-signing`. For another build machine, restore the same identity outside the repository and point `PIXIE_SIGNING_DIR` at that folder. Keep the private key and its password out of Git, logs and APKs.
+
+From `prototype/`, run `flutter build apk --release`. The universal APK is in `build/app/outputs/flutter-apk/app-release.apk`. Check it with Android SDK `apksigner verify --print-certs`, [the icon check](tool/check_playback_resources.ps1) and [the downloader check](tool/check_downloader_release.ps1). Verify the certificate matches the previous distribution before updating a device.
+
+Android requires compatible signing certificates for in-place updates. Use a clean Android target for the first release-key install if the device already has a development build. Removing an existing installation can erase private playlists, favorites and history.

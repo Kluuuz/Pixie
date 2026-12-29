@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 import '../collection.dart';
 import '../player.dart';
 import 'pixel_art.dart';
+import 'type.dart';
 
 const _ink = Color(0xff3b087e);
 const _violet = Color(0xff985aff);
@@ -123,13 +124,18 @@ class NowPlaying extends StatelessWidget {
                 return LayoutBuilder(
                   builder: (context, box) {
                     final width = math.min(440.0, box.maxWidth * .86);
-                    final gap = ((box.maxHeight - width - 295) / 5).clamp(
+                    final scaler = MediaQuery.textScalerOf(context);
+                    final extraText =
+                        2 * (scaler.scale(28) - 28) +
+                        2 * (scaler.scale(21) - 21);
+                    final available = box.maxHeight - math.max(0.0, extraText);
+                    final gap = ((available - width - 310) / 5).clamp(
                       10.0,
                       38.0,
                     );
                     final art = math.min(
                       width,
-                      math.max(160.0, box.maxHeight - 282 - gap * 4),
+                      math.max(120.0, available - 310 - gap * 4),
                     );
                     return SingleChildScrollView(
                       child: ConstrainedBox(
@@ -165,10 +171,7 @@ class NowPlaying extends StatelessWidget {
                                               SizedBox(width: 10),
                                               Text(
                                                 'Now playing',
-                                                style: TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 17,
-                                                ),
+                                                style: heading,
                                               ),
                                             ],
                                           ),
@@ -255,14 +258,11 @@ class NowPlaying extends StatelessWidget {
                                             song.title,
                                             maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: (width * .071).clamp(
-                                                18,
-                                                26,
-                                              ),
-                                              height: 1.26,
+                                            style: const TextStyle(
+                                              fontSize: 28,
+                                              height: 1.12,
                                               color: Colors.white,
-                                              shadows: const [
+                                              shadows: [
                                                 Shadow(
                                                   offset: Offset(0, 3),
                                                   color: Color(0xff26054b),
@@ -276,8 +276,8 @@ class NowPlaying extends StatelessWidget {
                                             maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
-                                              fontSize: 14,
-                                              height: 1.35,
+                                              fontSize: 21,
+                                              height: 1.15,
                                               color: lavender,
                                             ),
                                           ),
@@ -530,7 +530,14 @@ class _Transport extends StatelessWidget {
                 ),
               ),
               if (one)
-                const Text('1', style: TextStyle(fontSize: 9, color: _ink)),
+                const Text(
+                  '1',
+                  style: TextStyle(
+                    fontFamily: displayFont,
+                    fontSize: 9,
+                    color: _ink,
+                  ),
+                ),
             ],
           ),
         ),
@@ -644,16 +651,22 @@ class _ProgressState extends State<Progress> {
       final value = (dragging ?? snapshot.data?.inMilliseconds ?? 0)
           .clamp(0, end)
           .toDouble();
-      final slider = Slider(
-        activeColor: rose,
-        inactiveColor: const Color(0xff8965bc),
-        value: value,
-        max: end.toDouble(),
-        onChanged: end == 0 ? null : (v) => setState(() => dragging = v),
-        onChangeEnd: (v) {
-          widget.player.seek(Duration(milliseconds: v.round()));
-          setState(() => dragging = null);
-        },
+      final slider = Semantics(
+        label: 'Playback position',
+        child: Slider(
+          semanticFormatterCallback: (ms) => end > 0
+              ? '${stamp(ms.round())} of ${stamp(end)}'
+              : 'Duration unknown',
+          activeColor: rose,
+          inactiveColor: const Color(0xff8965bc),
+          value: value,
+          max: end.toDouble(),
+          onChanged: end == 0 ? null : (v) => setState(() => dragging = v),
+          onChangeEnd: (v) {
+            widget.player.seek(Duration(milliseconds: v.round()));
+            setState(() => dragging = null);
+          },
+        ),
       );
       if (widget.expanded) {
         return Column(
@@ -667,11 +680,11 @@ class _ProgressState extends State<Progress> {
                 overlayColor: rose.withValues(alpha: .2),
                 padding: const EdgeInsets.symmetric(horizontal: 6),
               ),
-              child: SizedBox(height: 44, child: slider),
+              child: SizedBox(height: 48, child: slider),
             ),
             DefaultTextStyle(
               style: DefaultTextStyle.of(context).style
-                  .copyWith(fontSize: 12, color: lavender),
+                  .copyWith(fontSize: 17, color: lavender),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -684,7 +697,7 @@ class _ProgressState extends State<Progress> {
         );
       }
       return DefaultTextStyle.merge(
-        style: const TextStyle(fontSize: 11, color: lavender),
+        style: const TextStyle(fontSize: 16, color: lavender),
         child: Row(
           children: [
             Text(stamp(value.round())),
@@ -697,7 +710,7 @@ class _ProgressState extends State<Progress> {
                     enabledThumbRadius: 5,
                   ),
                 ),
-                child: SizedBox(height: 36, child: slider),
+                child: SizedBox(height: 48, child: slider),
               ),
             ),
             Text(stamp(end)),

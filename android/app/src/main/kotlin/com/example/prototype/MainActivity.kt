@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -71,6 +72,10 @@ class MainActivity : AudioServiceActivity() {
                 result.success(null)
             } else if (call.method != "prepare") {
                 mp3.value.handle(call, result)
+            } else if (getSystemService(ConnectivityManager::class.java)?.activeNetwork == null) {
+                // Only a submitted conversion checks connectivity. Avoid a slow
+                // extractor fallback when there is no network to try.
+                result.error("no_network", null, null)
             } else if (Build.VERSION.SDK_INT >= 29 ||
                 checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
                 result.success(true)
