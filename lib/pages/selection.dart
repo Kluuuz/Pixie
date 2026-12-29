@@ -342,37 +342,37 @@ String _fitTitle(
     textDirection: direction,
     textScaler: scaler,
     maxLines: 1,
-    ellipsis: '\u2026',
   );
-  bool fits(String text) {
+  double measure(String text) {
     painter.text = TextSpan(text: text, style: style);
-    painter.layout(maxWidth: width);
-    return !painter.didExceedMaxLines;
+    painter.layout();
+    return painter.width;
   }
 
+  // Measure once at natural width. Estimate how many clusters fit from
+  // their average advance, then correct for wider letters at either end.
   var label = title;
-  if (!fits(title)) {
+  final natural = measure(title);
+  if (natural > width) {
     final letters = title.characters;
-    // Cap work on large metadata while keeping whole grapheme clusters.
     const limit = 256;
     final prefix = letters.take(limit + 1).toList();
     final suffix = prefix.length <= limit
         ? prefix
         : letters.takeLast(limit ~/ 2).toList();
-    var low = 0;
-    var high = prefix.length - 1;
+    final length = prefix.length > limit ? letters.length : prefix.length;
+    var count = (length * width / natural).floor().clamp(0, prefix.length - 1);
     label = '\u2026';
-    while (low < high) {
-      final count = (low + high + 1) ~/ 2;
+    while (count > 1) {
       final start = prefix.take((count + 1) ~/ 2).join();
       final end = suffix.skip(suffix.length - count ~/ 2).join();
       final candidate = '$start\u2026$end';
-      if (fits(candidate)) {
-        low = count;
+      final measured = measure(candidate);
+      if (measured <= width) {
         label = candidate;
-      } else {
-        high = count - 1;
+        break;
       }
+      count = (count * width / measured).floor().clamp(0, count - 1);
     }
   }
   painter.dispose();

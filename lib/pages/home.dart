@@ -1085,23 +1085,27 @@ class Controls extends StatelessWidget {
                 children: [
                   Flexible(
                     flex: stackControls ? 0 : 1,
-                    child: InkWell(
-                      onTap: expand,
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: TrackLabel(
-                              history,
-                              song,
-                              size: compact ? 36 : 44,
+                    child: Semantics(
+                      button: true,
+                      tooltip: 'Open Now Playing',
+                      child: InkWell(
+                        onTap: expand,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TrackLabel(
+                                history,
+                                song,
+                                size: compact ? 36 : 44,
+                              ),
                             ),
-                          ),
-                          const Icon(
-                            Icons.keyboard_arrow_up,
-                            color: lavender,
-                            size: 20,
-                          ),
-                        ],
+                            const Icon(
+                              Icons.keyboard_arrow_up,
+                              color: lavender,
+                              size: 20,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

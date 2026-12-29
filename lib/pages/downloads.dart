@@ -140,7 +140,9 @@ class Conversion extends ChangeNotifier {
       status = await _runConversion(id, cache.path, updates.sendPort);
     } catch (error, stack) {
       debugPrint('Pixie conversion startup: ${error.runtimeType}\n$stack');
-      status = 'Could not start conversion. Try again.';
+      status = _cancelled
+          ? 'Cancelled'
+          : _transferError(error) ?? 'Could not start conversion. Try again.';
     } finally {
       updates.close();
       saving = false;
@@ -158,6 +160,23 @@ class Conversion extends ChangeNotifier {
     link.dispose();
     super.dispose();
   }
+}
+
+String? _transferError(Object error) {
+  if (error is PlatformException && error.code == 'no_network') {
+    return 'You are offline. Connect to the internet and try again.';
+  }
+  if (error is SocketException ||
+      error is TimeoutException ||
+      error is HttpException ||
+      error is PlatformException && error.code == 'offline') {
+    return 'Connection lost. Check your internet and try again.';
+  }
+  if (error is FileSystemException ||
+      error is PlatformException && error.code == 'storage') {
+    return 'Check available storage space.';
+  }
+  return null;
 }
 
 // Keep the isolate closure separate from the listener and its ReceivePort.
@@ -281,17 +300,7 @@ Future<String> _convert(
       return 'Too many requests. Wait a while before trying again.';
     }
     debugPrint('Pixie conversion: ${error.runtimeType}\n$stack');
-    if (error is SocketException ||
-        error is TimeoutException ||
-        error is HttpException ||
-        error is PlatformException && error.code == 'offline') {
-      return 'Connection lost. Check your internet and try again.';
-    }
-    if (error is FileSystemException ||
-        error is PlatformException && error.code == 'storage') {
-      return 'Check available storage space.';
-    }
-    return failure;
+    return _transferError(error) ?? failure;
   } finally {
     stop.close();
     monitor?.cancel();

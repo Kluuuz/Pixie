@@ -1235,6 +1235,60 @@ void main() {
     expect(find.byTooltip('Remove from favorites'), findsNWidgets(5));
   });
 
+  testWidgets('enlarged mixed-script names and accessible transport', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const title =
+        'Cafe\u0301 \u6771\u4eac \u0645\u0648\u0633\u064a\u0642\u0649 \u{1f469}\u200d\u{1f680} - Evening mix (Live)';
+    await showHome(
+      tester,
+      (_) async => [
+        {
+          ...songs.first,
+          'title': title,
+          'artist': '\u0938\u0902\u0917\u0940\u0924',
+          'duration': 200000,
+        },
+      ],
+      size: const Size(320, 600),
+    );
+    await openSongs(tester);
+    final song = find.byWidgetPredicate(
+      (w) => w is Text && w.semanticsLabel == title,
+    );
+    expect(tester.getSemantics(song).getSemanticsData().label, contains(title));
+    expect(tester.widget<Text>(song).data, contains('\u2026'));
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await tester.tap(song);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(Slider));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.byType(Slider)).getSemanticsData().label,
+      contains('Playback position'),
+    );
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await minimize(tester);
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    expect(
+      tester
+          .getSemantics(
+            find.descendant(
+              of: find.byType(Controls),
+              matching: find.byType(TrackLabel),
+            ),
+          )
+          .getSemanticsData()
+          .tooltip,
+      'Open Now Playing',
+    );
+    await tester.tap(find.byTooltip('Pause'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('small phone handles long titles and missing artwork', (
     tester,
   ) async {

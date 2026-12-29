@@ -651,16 +651,22 @@ class _ProgressState extends State<Progress> {
       final value = (dragging ?? snapshot.data?.inMilliseconds ?? 0)
           .clamp(0, end)
           .toDouble();
-      final slider = Slider(
-        activeColor: rose,
-        inactiveColor: const Color(0xff8965bc),
-        value: value,
-        max: end.toDouble(),
-        onChanged: end == 0 ? null : (v) => setState(() => dragging = v),
-        onChangeEnd: (v) {
-          widget.player.seek(Duration(milliseconds: v.round()));
-          setState(() => dragging = null);
-        },
+      final slider = Semantics(
+        label: 'Playback position',
+        child: Slider(
+          semanticFormatterCallback: (ms) => end > 0
+              ? '${stamp(ms.round())} of ${stamp(end)}'
+              : 'Duration unknown',
+          activeColor: rose,
+          inactiveColor: const Color(0xff8965bc),
+          value: value,
+          max: end.toDouble(),
+          onChanged: end == 0 ? null : (v) => setState(() => dragging = v),
+          onChangeEnd: (v) {
+            widget.player.seek(Duration(milliseconds: v.round()));
+            setState(() => dragging = null);
+          },
+        ),
       );
       if (widget.expanded) {
         return Column(
@@ -674,7 +680,7 @@ class _ProgressState extends State<Progress> {
                 overlayColor: rose.withValues(alpha: .2),
                 padding: const EdgeInsets.symmetric(horizontal: 6),
               ),
-              child: SizedBox(height: 44, child: slider),
+              child: SizedBox(height: 48, child: slider),
             ),
             DefaultTextStyle(
               style: DefaultTextStyle.of(context).style
@@ -704,7 +710,7 @@ class _ProgressState extends State<Progress> {
                     enabledThumbRadius: 5,
                   ),
                 ),
-                child: SizedBox(height: 36, child: slider),
+                child: SizedBox(height: 48, child: slider),
               ),
             ),
             Text(stamp(end)),

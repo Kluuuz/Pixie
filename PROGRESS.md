@@ -1,6 +1,6 @@
 # Pixie project progress
 
-Last updated 2026-12-28 · Android only · Flutter · Baseline commit `5466691`
+Last updated 2026-12-29 · Android only · Flutter · Baseline commit `ca23cb5`
 
 Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Check the working tree for newer changes. The phase table describes the current state. The log records how it changed.
 
@@ -11,17 +11,18 @@ Read this alongside [AGENTS.md](../AGENTS.md) at the start of each session. Chec
 | 1. Local playback | Implemented | Audio permission, local playback, pause, resume, seek and recovery from empty or unreadable libraries | Confirm audible offline playback and permission recovery on a phone. |
 | 2. Library and queue | Implemented | MediaStore discovery, saved filters, deduplication, automatic updates, manual indexing of Music and Download, previous, next and automatic advance | Check removable storage and changes to a large real library. |
 | 3. Background playback | Implemented | Shared queue and media session, foreground service, notification controls and reopening Now Playing without duplicating the player | Check physical headsets, interruptions and secured lock screens. |
-| 4. Pixel interface | Refined and tested | Two offline fonts, compact songs, adaptive artwork and favorites, stacked mini player controls, shared player and themed library tools | Check TalkBack, complex scripts and large text on the release with real covers and playback. |
-| 5. Release verification | A70 manual pass and conversion profiling | Emulator release checks, simulated libraries, A70 scrolling and conversion samples, and installed release hash verification | Check audible output, sustained use, power and performance on a second device. |
+| 4. Pixel interface | Compact release checked | Middle shortening by measured width, full title semantics, named seek and expand actions, scalable transport | Listen to TalkBack and confirm reading order on a physical phone with real artwork. |
+| 5. Release verification | Private signing verified | APK certificate, packaged resources, 5,000-track comparison, phone playback sample and signed emulator checks | Check extended battery use, Bluetooth, notifications and physical lock-screen behavior on a clean device. |
 | 6. Library and playback enhancements | Implemented | Album, artist and folder browsing, saved sorting, paused session restoration, sleep timer, playlist ordering and custom covers | Verify Android image picking and restoration across process restarts on a phone. |
-| 7. YouTube to MP3 | Release restored on A70 | Verified the Downloads form after replacing the old profile APK. WP6NWLn02rw reached decoding in 23 seconds using JS-free lookup. | Check fallback, timeout, storage and frame times on the A70. |
+| 7. YouTube to MP3 | Offline submission verified | Offline, interrupted connection and storage errors support retries. Packaged constructor retained. | Repeat a permitted online conversion, fallback and real low-space handling on the signed build. |
 
 Implemented means the feature is in the project. Physical verification remains open wherever listed. See [release measurements](PHASE5.md) and [Flutter tests](test/widget_test.dart) for evidence.
 
 ## Next checks
 
-- [ ] Verify the final UI on a phone with real music, album artwork, 1.5× text and TalkBack. Check initial scrolling with long names and repeat the performance comparison during offline playback.
-- [ ] Check startup, media controls, lock-screen playback, Downloads and background battery use on the final signed distribution build.
+- [ ] Back up the signing identity securely outside this checkout. Decide the permanent Android application ID before public distribution. Plan data migration for existing development installs.
+- [ ] Check the signed APK on a clean physical device with embedded artwork and TalkBack speech. Check long listening with the screen off, battery discharge off USB, a secured lock screen, a headset and interruptions.
+- [ ] Check recovery on a permitted online conversion after reconnecting, insufficient storage, timeout and cancellation. Repeat the warm and cold scrolling comparison with a large real collection and mixed covers.
 
 ### Android downloader
 
@@ -47,15 +48,26 @@ Implemented means the feature is in the project. Physical verification remains o
 - [ ] Test storage permissions, short songs, recordings, ringtones, removable storage and two consecutive refreshes after adding and removing files. Check playback continuity and duplicates.
 - [ ] Start a local MP3 in airplane mode. Switch apps and lock the phone. Check pause, resume and track changes from the notification, secured lock screen and Bluetooth headset. Test disconnection and interruptions. Reopen Pixie and confirm one player, the correct song and position.
 - [ ] Check large text, missing artwork, playlist covers and paused session restoration with unavailable tracks.
-- [ ] After changes, run `flutter analyze`, `flutter test`, `flutter build apk --release` and `./tool/check_playback_resources.ps1` from this directory.
+- [x] Run Flutter analysis, tests, release assembly, signing comparison, playback resource and downloader checks for this update.
 
 ## Deferred
 
-- **Final distribution stage.** Set up private-key release signing when Pixie is ready for distribution. Android uses the signing key to verify app updates. Store the private key in a protected keystore, sign the distribution build, and repeat the core device checks on that exact APK. Current development and personal testing use the existing debug-signed APK.
+Public distribution remains deferred. Release signing is configured. Personal installs signed with the previous development key cannot receive an in-place update signed by the release key.
 
 Local video conversion and additional download sources remain deferred.
 
 ## Update log
+
+### 2026-12-29 — Title performance, accessibility and signed release
+
+- Replaced repeated binary search layouts with one natural title measurement, a width estimate and grapheme-safe corrections. Kept the bounded cache, full semantics and compact rows. The [A70 comparison](PHASE5.md) recorded 334 to 130 text layouts for 5,000 long titles and 255 to 119 for 43 real tracks. First-scroll UI p95 moved from 12.32 to 9.73 ms and 15.13 to 10.93 ms respectively. Raster timing varied. Thumbnail hits were zero on the physical library. An isolated muted run continued in the background for five minutes on USB. Removed the test package, leaving the existing phone installation intact.
+- Gave both seek bars a 48 dp target, playback position label and elapsed/total value. Named the compact player's expand action. Tested a 320 × 600 viewport with 1.5× text, combining marks, Japanese, Arabic, Hindi and a joined emoji. Tested TalkBack semantics and Android target sizes on the list, expanded and mini player.
+- Reproduced the misleading unavailable-video message in airplane mode on the first signed build. Only a submitted conversion checks Android network state before storage preparation. Offline submissions immediately show a connection message, preserve the link and allow retry. Errors during transfer and storage failures retain their specific recovery steps. An initially failing regression now covers repeat submission without network use. Existing tests cover interrupted ranges, cancellation and timeout behavior. No public media was downloaded during this pass.
+- Created the first Pixie distribution key outside version control in a restricted per-user directory. Release builds use that identity and require the keystore and password. See [signing instructions](README.md#android-release-signing) and the release key convention in the root AGENTS.md. Keep the release identity backed up privately. Debug signing remains separate. The existing package ID is `com.example.prototype` and the version is 1.0.0+1. The installed development APK cannot accept a differently signed update. No changes were made to its data.
+- Final universal APK, 71,086,344 bytes, SHA-256 `44d10bb15035c8097a5749dc35d071afdf5ab6d17bd7fe5172d79ee1bf5f1d66`. Flutter analysis passed, all 64 tests passed and release assembly completed. Verified one v2 signer matching the local public certificate, the five notification/transport resources and the downloader reflection constructor. The exact release installed over the earlier privately signed build only in a read-only API 37 emulator overlay. The installed and local hashes matched.
+- With airplane mode, 320 × 600 and 1.5× system text, confirmed paused restoration at 1:12 after the update, offline rejection on the Downloads form with the typed link preserved, and recovery of all seven tracks after revoking and allowing audio access. Two refreshes during playback retained seven tracks and advancing playback. Retried the offline form and verified that the same URL remained in the field. Reviewed the 320 × 600 stacked player, seek bar and Downloads form. TalkBack bound in the emulator. The Android accessibility tree on this release showed the full mixed-script title, named actions and playback position. An offline fixture advanced from 18.924 to 22.879 seconds through a screen-off resume and pause. Reopening showed a single session and restored the paused position. The release allowed recovery through the permission dialog and the library returned to seven tracks. The earlier signed build also passed next, previous, pause, resume, screen-off progress, cover and fallback image inspection, and paused position restoration across a force stop. Two local test MP3s used generated tones and one embedded app logo. Closed the disposable emulator.
+- Open verification includes human listening and TalkBack speech, Bluetooth and headset interruption behavior, actual battery discharge, a large physical library with varied covers, network fallback and low real storage. The physical measurements use isolated instrumented builds. The exact signed release ran on the emulator only.
+
 
 ### 2026-12-28 — Phone layout, typography and scrolling
 
@@ -64,7 +76,7 @@ Local video conversion and additional download sources remain deferred.
 - Reviewed code, dependencies and bundled assets. Removed redundant sizing and repeated fallback artwork work. Title layout runs for mounted rows and reuses up to 128 labels. Preserved design sources, dynamic notification resources and conversion dependencies. No unused package or production asset was confirmed safe to drop.
 - Flutter analysis passed and 62 tests passed with bundled fonts loaded for widget checks. Covered title shortening and full semantics, 320 × 600 at 1.5× text, stacked controls, favorites reflow and access to the full list. Reviewed Flutter renders of Home, All Songs, compact and expanded playback. A separate measurement at 412 × 900 with 5,000 tracks and 200 playlists counted 13 hit-testable menus, 54-pixel rows and six playlist tiles on entry. Deep jumps, scroll retention and no track row rebuilds on download progress passed.
 - The [phone comparison](PHASE5.md) used 5,000 simulated long names on an Android 13 A70 with an isolated package. Repeat raster times varied. The first scroll showed increased UI work. Installed Pixie was left in place and the temporary package was removed. Real library scrolling, battery use, listening, secured lock screen, physical Bluetooth, TalkBack, downloads and long playback on the updated release remain open.
-- The universal Android release passed playback resources, downloader shrinker and APK v2 signature checks. It uses the existing development signing key. Size changed from 71,033,412 to 71,084,148 bytes (+50,736 bytes). The new font and license account for 29,039 compressed bytes. The distribution signing and phone checks remain pending.
+- The universal Android release passed playback resources, downloader shrinker and APK v2 signature checks. It uses the existing development signing key. Size changed from 71,033,412 to 71,084,148 bytes (+50,736 bytes). The new font and license account for 29,039 compressed bytes. The distribution signing and phone checks remained pending at that point.
 
 
 ### 2026-12-28 — Restored Downloads on the A70

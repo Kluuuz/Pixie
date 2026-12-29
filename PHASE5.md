@@ -92,3 +92,19 @@ The Android 13 A70 ran two isolated ARM64 release builds with 5,000 generated tr
 After scrolling, one dumpsys meminfo sample showed 125,042 KiB PSS before and 117,820 KiB after. The first harness tried to access a missing scroll state in an extra invocation. Both reported runs used a guard and finished all three samples without a logged exception. The harness used the scrolling changes under test before the final compact app title and unusually long metadata adjustments.
 
 The two repeat samples combined had 95/386 raster frames over budget before and 99/390 after. Variation between runs was large. The first pass took more UI time with long names. No sustained speedup or memory reduction is established. Test real album covers, playback, prolonged scrolling and power consumption separately.
+
+
+## Title layout and background playback · 2026-12-29
+
+Compared the last UI commit and the updated title measurement in two instrumented ARM64 releases. The Itel A70 (Android 13, 720 × 1612 at 60 Hz) used an isolated app ID. Removed the benchmark manifest’s explicit internet permission. Local audio came from MediaStore. Each sample ran four alternating linear scrolls of 1,800 logical pixels over 750 ms each followed by a 1.2 s drain. Titles kept their endpoints. Flutter frame timings and the method channel counters below are specific to this test. The package was removed after testing.
+
+| Collection | Layout | First frames | First UI p95 | First raster p95 | Repeat UI p95 | Repeat raster p95 | Title measurements |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5,000 generated long names | Binary search | 194 | 12.32 ms | 18.12 ms | 8.50 / 9.14 ms | 16.94 / 18.19 ms | 334 |
+| 5,000 generated long names | Width estimate | 192 | 9.73 ms | 17.99 ms | 8.35 / 7.66 ms | 18.92 / 17.90 ms | 130 |
+| 43 filtered local files, muted playback | Binary search | 186 | 15.13 ms | 17.19 ms | 8.47 / 9.05 ms | 18.18 / 18.07 ms | 255 |
+| 43 filtered local files, muted playback | Width estimate | 197 | 10.93 ms | 18.65 ms | 9.30 / 7.73 ms | 18.41 / 18.66 ms | 119 |
+
+The generated library made 36 thumbnail requests on both builds. Device tracks made 30 on each, all misses. The updated app made 61% fewer title measurements for simulated names and 53% fewer for local tracks. First-pass UI p95 dropped by 2.59 ms and 4.20 ms respectively. Raster p95 still exceeded 16.67 ms in several runs. Repeat samples and artwork costs vary, so treat these short runs as evidence of lower title measurement work. No general frame-rate or memory improvement is established. Before and after local positions moved from 1.75 to 14.53 seconds and 1.73 to 14.50 seconds while scrolling. Both resumed after pausing. Synthetic scrolling used paused playback. A memory snapshot after the generated runs was 107,426 versus 94,460 KiB PSS.
+
+A further temporary run with the 43-track phone library muted Pixie's internal player and sent it to the background after automated scrolling. Frame samples during playback showed first UI/raster p95 of 17.26/18.54 ms and repeats of 8.77/18.46 and 8.65/16.42 ms. The player reported playing with no failure at 30, 90, 210, 270 and 300 seconds. The last position was 317,385 ms including the setup and scroll time. Memory samples started at 118,267 KiB PSS, reached 126,693 KiB at an early sample and ended at 80,729 KiB after stop. Swap increased so the lower final PSS does not imply a lower footprint. USB power was present throughout and battery level stayed at 50%. The run does not establish discharge rate, audible continuity or prolonged temperature behavior. It used an instrumented release variant, independent of the distribution signing and Downloads startup changes.
