@@ -62,12 +62,25 @@ android {
         versionName = flutter.versionName
     }
 
+    val releaseDir = rootProject.file(
+        providers.environmentVariable("PIXIE_SIGNING_DIR")
+            .orElse(System.getProperty("user.home") + "/.android/pixie-signing").get()
+    )
+    val releaseKey = signingConfigs.create("pixieRelease") {
+        storeFile = releaseDir.resolve("pixie-release.p12")
+        storeType = "PKCS12"
+        keyAlias = "pixie-release"
+        val passwordFile = releaseDir.resolve("keystore.password")
+        if (passwordFile.isFile) {
+            storePassword = passwordFile.readText().trim()
+            keyPassword = storePassword
+        }
+    }
+
     buildTypes {
         release {
             proguardFiles("proguard-rules.pro")
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = releaseKey
         }
     }
 }

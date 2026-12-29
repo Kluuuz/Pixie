@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
@@ -12,6 +13,8 @@ import 'package:prototype/main.dart' show MyApp;
 import 'package:prototype/pages/downloads.dart';
 import 'package:prototype/pages/loading.dart';
 import 'package:prototype/pages/home.dart';
+import 'package:prototype/pages/selection.dart';
+import 'package:prototype/pages/type.dart';
 import 'package:prototype/player.dart';
 
 class TestAudio extends Fake implements AudioPlayer {
@@ -86,6 +89,18 @@ class TestAudio extends Fake implements AudioPlayer {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    // Use actual glyph widths when testing middle truncation and large text.
+    final manifest =
+        jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
+    for (final family in [displayFont, readingFont, 'MaterialIcons']) {
+      final font = FontLoader(family);
+      final entry = manifest.firstWhere((e) => e['family'] == family);
+      font.addFont(rootBundle.load(entry['fonts'].first['asset'] as String));
+      await font.load();
+    }
+  });
   const songs = [
     {
       'title': 'Sunset',
@@ -331,6 +346,7 @@ void main() {
     addTearDown(player.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        theme: MyApp.theme,
         home: MyHomePage(
           player: player,
           notificationClicks: notificationClicks,
@@ -718,6 +734,21 @@ void main() {
     await tester.pumpAndSettle();
     await minimize(tester);
     expect(find.text('Pixie Band'), findsWidgets);
+    final mini = find.byType(Controls);
+    final details = find.descendant(
+      of: mini,
+      matching: find.byType(TrackLabel),
+    );
+    expect(
+      tester.getTopLeft(find.byTooltip('Pause')).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(details).dy),
+    );
+    expect(
+      tester.getRect(find.byTooltip('Next')).right,
+      lessThanOrEqualTo(320),
+    );
+    final appName = tester.renderObject<RenderParagraph>(find.text('Pixie'));
+    expect(appName.didExceedMaxLines, isFalse);
     await tester.tap(find.byTooltip('Pause'));
     await tester.pumpAndSettle();
     expect(audio.playing, isFalse);
@@ -1175,6 +1206,89 @@ void main() {
     expect(find.textContaining('Tap a heart'), findsOneWidget);
   });
 
+  testWidgets('Home fits two rows of favorites and keeps the full shelf', (
+    tester,
+  ) async {
+    final rows = List.generate(
+      5,
+      (i) => {
+        ...songs.first,
+        'title': 'Favorite $i',
+        'uri': 'content://test/$i',
+      },
+    );
+    for (var i = 0; i < rows.length; i++) {
+      entries['content://test/$i'] = '[true,2,${i + 1}]';
+    }
+    await showHome(tester, (_) async => rows, size: const Size(320, 600));
+    final preview = find.descendant(
+      of: find.byType(SelectionHeader),
+      matching: find.byType(TrackLabel),
+    );
+    // Featured song plus two stacked favorites.
+    expect(preview, findsNWidgets(3));
+    tester.view.physicalSize = const Size(412, 900);
+    await tester.pumpAndSettle();
+    expect(preview, findsNWidgets(5));
+    await tester.tap(find.byTooltip('See all favorites'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Remove from favorites'), findsNWidgets(5));
+  });
+
+  testWidgets('enlarged mixed-script names and accessible transport', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const title =
+        'Cafe\u0301 \u6771\u4eac \u0645\u0648\u0633\u064a\u0642\u0649 \u{1f469}\u200d\u{1f680} - Evening mix (Live)';
+    await showHome(
+      tester,
+      (_) async => [
+        {
+          ...songs.first,
+          'title': title,
+          'artist': '\u0938\u0902\u0917\u0940\u0924',
+          'duration': 200000,
+        },
+      ],
+      size: const Size(320, 600),
+    );
+    await openSongs(tester);
+    final song = find.byWidgetPredicate(
+      (w) => w is Text && w.semanticsLabel == title,
+    );
+    expect(tester.getSemantics(song).getSemanticsData().label, contains(title));
+    expect(tester.widget<Text>(song).data, contains('\u2026'));
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await tester.tap(song);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(Slider));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.byType(Slider)).getSemanticsData().label,
+      contains('Playback position'),
+    );
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await minimize(tester);
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    expect(
+      tester
+          .getSemantics(
+            find.descendant(
+              of: find.byType(Controls),
+              matching: find.byType(TrackLabel),
+            ),
+          )
+          .getSemanticsData()
+          .tooltip,
+      'Open Now Playing',
+    );
+    await tester.tap(find.byTooltip('Pause'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('small phone handles long titles and missing artwork', (
     tester,
   ) async {
@@ -1183,7 +1297,7 @@ void main() {
       (_) async => [
         {
           ...songs.first,
-          'title': 'A very long track title ' * 6,
+          'title': '${'A very long track title ' * 6}(Live)',
           'duration': 200000,
         },
       ],
@@ -1193,7 +1307,16 @@ void main() {
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Add to favorites'), findsOneWidget);
-    await tester.tap(find.textContaining('A very long track title').first);
+    final title = find.byWidgetPredicate(
+      (widget) =>
+          widget is Text &&
+          widget.semanticsLabel == '${'A very long track title ' * 6}(Live)',
+    );
+    final visible = tester.widget<Text>(title).data!;
+    expect(visible, startsWith('A'));
+    expect(visible, contains('\u2026'));
+    expect(visible, endsWith('(Live)'));
+    await tester.tap(title);
     await tester.pumpAndSettle();
     expect(find.byTooltip('Pause'), findsOneWidget);
     await audio.pause();

@@ -9,6 +9,7 @@ import 'package:flutter_lame/flutter_lame.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'pixel_art.dart';
+import 'type.dart';
 
 const _channel = MethodChannel('pixie/mp3');
 
@@ -139,7 +140,9 @@ class Conversion extends ChangeNotifier {
       status = await _runConversion(id, cache.path, updates.sendPort);
     } catch (error, stack) {
       debugPrint('Pixie conversion startup: ${error.runtimeType}\n$stack');
-      status = 'Could not start conversion. Try again.';
+      status = _cancelled
+          ? 'Cancelled'
+          : _transferError(error) ?? 'Could not start conversion. Try again.';
     } finally {
       updates.close();
       saving = false;
@@ -157,6 +160,23 @@ class Conversion extends ChangeNotifier {
     link.dispose();
     super.dispose();
   }
+}
+
+String? _transferError(Object error) {
+  if (error is PlatformException && error.code == 'no_network') {
+    return 'You are offline. Connect to the internet and try again.';
+  }
+  if (error is SocketException ||
+      error is TimeoutException ||
+      error is HttpException ||
+      error is PlatformException && error.code == 'offline') {
+    return 'Connection lost. Check your internet and try again.';
+  }
+  if (error is FileSystemException ||
+      error is PlatformException && error.code == 'storage') {
+    return 'Check available storage space.';
+  }
+  return null;
 }
 
 // Keep the isolate closure separate from the listener and its ReceivePort.
@@ -280,17 +300,7 @@ Future<String> _convert(
       return 'Too many requests. Wait a while before trying again.';
     }
     debugPrint('Pixie conversion: ${error.runtimeType}\n$stack');
-    if (error is SocketException ||
-        error is TimeoutException ||
-        error is HttpException ||
-        error is PlatformException && error.code == 'offline') {
-      return 'Connection lost. Check your internet and try again.';
-    }
-    if (error is FileSystemException ||
-        error is PlatformException && error.code == 'storage') {
-      return 'Check available storage space.';
-    }
-    return failure;
+    return _transferError(error) ?? failure;
   } finally {
     stop.close();
     monitor?.cancel();
@@ -312,7 +322,9 @@ int conversionSpace(int inputBytes, int? seconds) {
 
 String lookupStatus(int progress, Duration elapsed) {
   if (progress >= 0) return 'Downloading $progress%';
-  final stage = progress == -3 ? 'Trying another audio source' : 'Finding audio';
+  final stage = progress == -3
+      ? 'Trying another audio source'
+      : 'Finding audio';
   return '$stage… ${elapsed.inSeconds}s';
 }
 
@@ -413,12 +425,7 @@ class Downloads extends StatelessWidget {
           children: [
             PixelIcon('download', size: 26, color: rose),
             SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                'YouTube to MP3',
-                style: TextStyle(fontSize: 19, height: 1.4),
-              ),
-            ),
+            Expanded(child: Text('YouTube to MP3', style: heading)),
           ],
         ),
         const SizedBox(height: 18),
@@ -436,7 +443,7 @@ class Downloads extends StatelessWidget {
             children: [
               const Text(
                 'Video link',
-                style: TextStyle(fontSize: 13, color: lavender),
+                style: TextStyle(fontSize: 18, color: lavender),
               ),
               const SizedBox(height: 10),
               Semantics(
@@ -454,12 +461,12 @@ class Downloads extends StatelessWidget {
                   autocorrect: false,
                   enableSuggestions: false,
                   textInputAction: TextInputAction.done,
-                  style: const TextStyle(fontSize: 13, height: 1.5),
+                  style: const TextStyle(fontSize: 18, height: 1.25),
                   decoration: InputDecoration(
                     filled: true,
                     fillColor: const Color(0xff200b40),
                     hintText: 'Paste a YouTube link',
-                    hintStyle: const TextStyle(color: lavender, fontSize: 12),
+                    hintStyle: const TextStyle(color: lavender, fontSize: 17),
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 12,
                       vertical: 14,
@@ -491,11 +498,11 @@ class Downloads extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 16),
-              const Text('MP3  /  128 kbps', style: TextStyle(fontSize: 13)),
+              const Text('MP3  /  128 kbps', style: TextStyle(fontSize: 18)),
               const SizedBox(height: 8),
               const Text(
                 'Save to Music/Pixie',
-                style: TextStyle(fontSize: 12, color: lavender, height: 1.5),
+                style: TextStyle(fontSize: 17, color: lavender, height: 1.25),
               ),
               const SizedBox(height: 16),
               FilledButton(
@@ -528,7 +535,7 @@ class Downloads extends StatelessWidget {
               job.title!,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 14, height: 1.5),
+              style: const TextStyle(fontSize: 19, height: 1.25),
             ),
           ),
         if (job.running)
@@ -548,7 +555,7 @@ class Downloads extends StatelessWidget {
               liveRegion: !job.running,
               child: Text(
                 job.status,
-                style: const TextStyle(height: 1.5, fontSize: 13),
+                style: const TextStyle(height: 1.25, fontSize: 18),
               ),
             ),
           ),
@@ -556,7 +563,7 @@ class Downloads extends StatelessWidget {
           const SizedBox(height: 18),
           const Text(
             'Keep Pixie open. You can switch tabs.',
-            style: TextStyle(color: lavender, height: 1.6, fontSize: 12),
+            style: TextStyle(color: lavender, height: 1.25, fontSize: 17),
           ),
         ],
       ],

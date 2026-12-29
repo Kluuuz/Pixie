@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../player.dart';
 import 'pixel_art.dart';
+import 'type.dart';
 
 class FilterSheet extends StatefulWidget {
   const FilterSheet(this.initial, {super.key});
@@ -27,12 +28,7 @@ class _FilterSheetState extends State<FilterSheet> {
             children: [
               const PixelIcon('bars', size: 25, color: rose),
               const SizedBox(width: 12),
-              const Expanded(
-                child: Text(
-                  'Library filters',
-                  style: TextStyle(color: Colors.white, fontSize: 20),
-                ),
-              ),
+              const Expanded(child: Text('Library filters', style: heading)),
               TextButton(
                 onPressed: () => setState(() {
                   minimum = const Filters().minimum;
@@ -45,7 +41,7 @@ class _FilterSheetState extends State<FilterSheet> {
           const SizedBox(height: 18),
           const Text(
             'Minimum length',
-            style: TextStyle(color: lavender, fontSize: 14),
+            style: TextStyle(color: lavender, fontSize: 19),
           ),
           const SizedBox(height: 10),
           Wrap(
@@ -61,7 +57,7 @@ class _FilterSheetState extends State<FilterSheet> {
                   selectedColor: rose,
                   labelStyle: TextStyle(
                     color: minimum == seconds ? plum : Colors.white,
-                    fontSize: 14,
+                    fontSize: 19,
                   ),
                   side: BorderSide(
                     color: minimum == seconds ? rose : const Color(0xff9466c7),
@@ -76,7 +72,7 @@ class _FilterSheetState extends State<FilterSheet> {
           const SizedBox(height: 22),
           const Text(
             'Include alongside music',
-            style: TextStyle(color: lavender, fontSize: 14),
+            style: TextStyle(color: lavender, fontSize: 19),
           ),
           const SizedBox(height: 12),
           Material(
@@ -96,7 +92,7 @@ class _FilterSheetState extends State<FilterSheet> {
                     title: Text(
                       item.value,
                       style: const TextStyle(
-                        fontSize: 14,
+                        fontSize: 19,
                         color: Colors.white,
                         height: 1.4,
                       ),
@@ -116,7 +112,7 @@ class _FilterSheetState extends State<FilterSheet> {
           const SizedBox(height: 16),
           const Text(
             'The length limit applies to every category. Hiding the current song stops playback.',
-            style: TextStyle(color: lavender, fontSize: 12, height: 1.6),
+            style: TextStyle(color: lavender, fontSize: 17, height: 1.25),
           ),
           const SizedBox(height: 18),
           SizedBox(

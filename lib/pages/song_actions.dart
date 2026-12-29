@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../collection.dart';
 import '../player.dart';
 import 'pixel_art.dart';
+import 'type.dart';
 import 'selection.dart';
 
 enum SongAction {
@@ -256,7 +257,7 @@ class SongInfo extends StatelessWidget {
             for (final entry in fields.entries) ...[
               Text(
                 entry.key,
-                style: const TextStyle(color: lavender, fontSize: 12),
+                style: const TextStyle(color: lavender, fontSize: 17),
               ),
               const SizedBox(height: 4),
               Text(
@@ -343,14 +344,11 @@ class UpNext extends StatelessWidget {
         children: [
           ListTile(
             leading: const PixelIcon('queue', size: 26, color: rose),
-            title: const Text(
-              'Up next',
-              style: TextStyle(color: Colors.white, fontSize: 19),
-            ),
+            title: const Text('Up next', style: heading),
             subtitle: player.pendingCount > 1
                 ? const Text(
                     'Drag to reorder',
-                    style: TextStyle(color: lavender, fontSize: 12),
+                    style: TextStyle(color: lavender, fontSize: 17),
                   )
                 : null,
             trailing: player.pendingCount == 0

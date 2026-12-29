@@ -7,14 +7,47 @@ import 'package:prototype/pages/downloads.dart';
 import 'package:prototype/youtube_audio.dart';
 
 void main() {
-  test('lookup shows elapsed time and distinguishes fallback from transfer', () {
-    expect(lookupStatus(-1, Duration.zero), 'Finding audio… 0s');
-    expect(lookupStatus(-1, const Duration(seconds: 8)), 'Finding audio… 8s');
-    expect(
-      lookupStatus(-3, const Duration(seconds: 31)),
-      'Trying another audio source… 31s',
-    );
-    expect(lookupStatus(0, const Duration(seconds: 32)), 'Downloading 0%');
+  test(
+    'lookup shows elapsed time and distinguishes fallback from transfer',
+    () {
+      expect(lookupStatus(-1, Duration.zero), 'Finding audio… 0s');
+      expect(lookupStatus(-1, const Duration(seconds: 8)), 'Finding audio… 8s');
+      expect(
+        lookupStatus(-3, const Duration(seconds: 31)),
+        'Trying another audio source… 31s',
+      );
+      expect(lookupStatus(0, const Duration(seconds: 32)), 'Downloading 0%');
+    },
+  );
+
+  testWidgets('offline and storage errors permit another submission', (
+    tester,
+  ) async {
+    const channel = MethodChannel('pixie/mp3');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final job = Conversion();
+    addTearDown(job.dispose);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    job.edit('https://youtu.be/TESTPROBE01');
+    const messages = {
+      'no_network': 'You are offline',
+      'offline': 'Connection lost',
+      'storage': 'storage space',
+    };
+    for (final code in messages.keys) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        throw PlatformException(code: code);
+      });
+      await job.start();
+      expect(job.status, contains(messages[code]));
+      expect(job.link.text, 'https://youtu.be/TESTPROBE01');
+      expect(job.running, isFalse);
+      expect(job.saving, isFalse);
+    }
+    messenger.setMockMethodCallHandler(channel, (call) async => false);
+    await job.start();
+    expect(job.status, 'Allow storage access to save music.');
+    expect(job.running, isFalse);
   });
 
   testWidgets(
